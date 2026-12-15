@@ -1,0 +1,57 @@
+# Chinook Text-to-SQL Agent
+
+A prototype that turns an English question into SQL, validates it, and runs it
+read-only against a cryptic Postgres copy of the Chinook database. A YAML
+semantic layer tells the model what the cryptic columns mean.
+
+## How it works
+
+question -> semantic layer text -> local LLM (Ollama) -> extract SQL ->
+validate (single SELECT) -> run as read-only role (10 s timeout, 50-row cap) -> result
+
+- `semantic/semantic_layer_postgres.yaml`: working copy of the semantic layer. Only `status: verified` entries should reach the model. `--include-draft` is a development-only switch.
+- `semantic_layer.py`: loads the YAML, filters by status, resolves join labels, builds the prompt context.
+- `llm_backend.py`: swappable model backend (currently Ollama, qwen2.5-coder:3b, temperature 0).
+- `agent.py`: system prompt, SQL extraction, validator, read-only execution.
+- `smoke_tests.py`: my own development tests (not the gold set). Compares results against the original Chinook.
+- `scripts/make_cryptic_chinook.py`: builds the cryptic SQLite from the original.
+- `scripts/load_to_postgres.py`: loads a SQLite file into Postgres.
+
+## Setup
+
+1. Install Python 3.11, PostgreSQL, and Ollama. Run `ollama pull qwen2.5-coder:3b`.
+2. `pip install psycopg2-binary pyyaml requests`
+3. Put the original `Chinook.Sqlite` in `data/` (not included in this repo).
+4. Build and load (set `PGPASSWORD` to your Postgres admin password first):
+
+```
+python scripts\make_cryptic_chinook.py data\Chinook.Sqlite data\chinook_cryptic.sqlite
+python scripts\load_to_postgres.py data\chinook_cryptic.sqlite chinook_cryptic
+python scripts\load_to_postgres.py data\Chinook.Sqlite chinook_original --lowercase
+```
+
+5. Create the read-only role (run as the admin user; repeat the GRANTs in each database):
+
+```sql
+CREATE ROLE agent_ro LOGIN PASSWORD 'choose-a-password';
+ALTER ROLE agent_ro SET default_transaction_read_only = on;
+ALTER ROLE agent_ro SET statement_timeout = '10s';
+GRANT CONNECT ON DATABASE chinook_cryptic TO agent_ro;
+GRANT USAGE ON SCHEMA public TO agent_ro;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO agent_ro;
+```
+
+6. Set the password for the session (never commit it): `set AGENT_RO_PASSWORD=...`
+
+## Run
+
+```
+python agent.py --include-draft
+python smoke_tests.py
+```
+
+## Status
+
+- Smoke tests: 4 of 5 pass. The failure is a loud join error, not a silent wrong number.
+- All semantic layer tables, columns and joins are still `draft`, so verified-only mode gives the model no schema.
+- Known gaps: crude validator, no retry loop, no gold-set evaluation yet.
