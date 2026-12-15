@@ -1,0 +1,14 @@
+# Databases and data (large, and the original isn't ours to republish)
+data/
+*.sqlite
+*.Sqlite
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Secrets and local tools
+.env
+*.env
+.dist/

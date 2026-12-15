@@ -1,0 +1,523 @@
+# =====================================================================
+# SEMANTIC LAYER: TEMPLATE v0.2, worked example on cryptic Chinook
+# Private GenAI Data Product · draft for project lead approval
+#
+# This describes chinook_cryptic.sqlite (see chinook_cryptic_spec.md).
+# It is written the way a consultant would document a client database:
+# it never refers to the original Chinook names.
+#
+# RULES
+#  - Every entry has a status. Only "verified" entries go to the SQL
+#    generator. "draft" entries are for review only.
+#      draft      : from the extract script or an LLM, not reviewed
+#      verified   : a named person confirmed it (fill verified_by / verified_on)
+#      unknown    : nobody knows yet; the generator is told it is unknown
+#      deprecated : no longer correct; kept for history
+#  - Never let a model fill in a meaning nobody has confirmed. Use "unknown".
+#  - Gold-set and held-out questions must NOT appear in `examples`.
+#  - Edit through git so every change has an author and a date.
+#  - One file while the database is under ~30 tables. Past that, split into
+#    tables/<table>.yaml, relationships.yaml, metrics.yaml, vocabulary.yaml,
+#    examples.yaml with the same fields.
+#
+# Covered here: cust, emp, inv, inv_ln, trk, gnr, plst, plst_trk.
+# Still to document with the same pattern: alb, art.
+# =====================================================================
+
+layer:
+  name: chinook_cryptic
+  database: chinook_cryptic     # connection name, never credentials
+  dialect: postgres
+  version: 0.2
+  owner: Project lead
+  last_reviewed: 2026-11-24
+  data_period: "2021-01-01 to 2025-12-22"
+
+# ---------------------------------------------------------------------
+# TABLES AND COLUMNS
+# ---------------------------------------------------------------------
+tables:
+
+  - name: cust
+    description: Customers of a digital music store.
+    grain: One row per customer.
+    primary_key: [cust_id]
+    synonyms: [customer, client, buyer]
+    status: draft
+    verified_by: null
+    verified_on: null
+    columns:
+      - name: cust_id
+        type: INTEGER
+        description: Unique customer identifier.
+        status: draft
+      - name: fst_nm
+        type: TEXT
+        description: Customer first name.
+        pii: true
+        status: draft
+      - name: lst_nm
+        type: TEXT
+        description: Customer last name.
+        pii: true
+        status: draft
+      - name: co_nm
+        type: TEXT
+        description: Company the customer works for.
+        nulls_mean: Individual customer, not a business.
+        status: draft
+      - name: cty
+        type: TEXT
+        description: Customer city.
+        status: draft
+      - name: cntry_cd
+        type: TEXT
+        description: Customer's home country.
+        format: ISO 3166-1 alpha-2 (US, GB, BR, DE, CZ, ...)
+        synonyms: [country, nation]
+        status: draft
+      - name: eml
+        type: TEXT
+        description: Customer email address.
+        pii: true
+        status: draft
+      - name: sup_rep_id
+        type: INTEGER
+        description: Employee assigned as this customer's support representative.
+        references: emp.emp_id
+        status: draft
+
+  - name: emp
+    description: Store employees.
+    grain: One row per employee.
+    primary_key: [emp_id]
+    synonyms: [employee, staff, sales rep, support rep, manager]
+    status: draft
+    columns:
+      - name: emp_id
+        type: INTEGER
+        description: Unique employee identifier.
+        status: draft
+      - name: fst_nm
+        type: TEXT
+        description: Employee first name.
+        pii: true
+        status: draft
+      - name: lst_nm
+        type: TEXT
+        description: Employee last name.
+        pii: true
+        status: draft
+      - name: ttl
+        type: TEXT
+        description: Job title.
+        status: draft
+      - name: rpt_to
+        type: INTEGER
+        description: The employee's manager.
+        references: emp.emp_id      # self-reference
+        nulls_mean: Top of the hierarchy (no manager).
+        status: draft
+      - name: hire_dt
+        type: DATE
+        description: Date the employee was hired.
+        status: draft
+
+  - name: inv
+    description: Customer invoices (one purchase event, possibly many tracks).
+    grain: One row per invoice.
+    primary_key: [inv_id]
+    synonyms: [invoice, order, purchase, sale, transaction]
+    status: draft
+    columns:
+      - name: inv_id
+        type: INTEGER
+        description: Unique invoice identifier.
+        status: draft
+      - name: cust_id
+        type: INTEGER
+        description: Customer billed.
+        references: cust.cust_id
+        status: draft
+      - name: inv_dt
+        type: DATETIME
+        description: Date and time of the invoice.
+        is_default_time_column: true   # used for "last year", "in March"
+        status: draft
+      - name: bill_cntry_cd
+        type: TEXT
+        description: Billing country of the invoice.
+        format: ISO 3166-1 alpha-2
+        note: >
+          Can differ from the customer's home country (cust.cntry_cd).
+          "Sales by country" needs a rule saying which one to use.
+        status: draft
+      - name: tot_cents
+        type: INTEGER
+        description: Invoice total.
+        unit: US cents
+        convert: tot_cents / 100.0 gives US dollars
+        warning: >
+          Invoice-level amount. Never SUM it after joining to inv_ln: each
+          invoice repeats once per line and the total is counted many times.
+        status: draft
+
+  - name: inv_ln
+    description: Line items on invoices; each line is one track bought.
+    grain: One row per track per invoice.
+    primary_key: [inv_ln_id]
+    synonyms: [invoice line, line item, order line]
+    status: draft
+    columns:
+      - name: inv_ln_id
+        type: INTEGER
+        description: Unique line identifier.
+        status: draft
+      - name: inv_id
+        type: INTEGER
+        description: Invoice this line belongs to.
+        references: inv.inv_id
+        status: draft
+      - name: trk_id
+        type: INTEGER
+        description: Track bought.
+        references: trk.trk_id
+        status: draft
+      - name: unit_prc_cents
+        type: INTEGER
+        description: Price charged per unit on this line.
+        unit: US cents
+        note: Price at time of sale; may differ from trk.unit_prc_cents (list price).
+        status: draft
+      - name: qty
+        type: INTEGER
+        description: Units bought on this line.
+        status: draft
+
+  - name: trk
+    description: Tracks (songs and videos) available in the catalogue.
+    grain: One row per track.
+    primary_key: [trk_id]
+    synonyms: [track, song, tune, video]
+    status: draft
+    columns:
+      - name: trk_id
+        type: INTEGER
+        description: Unique track identifier.
+        status: draft
+      - name: trk_nm
+        type: TEXT
+        description: Track title.
+        synonyms: [song name, title]
+        status: draft
+      - name: alb_id
+        type: INTEGER
+        description: Album the track belongs to.
+        references: alb.alb_id
+        status: draft
+      - name: gnr_id
+        type: INTEGER
+        description: Genre of the track.
+        references: gnr.gnr_id
+        status: draft
+      - name: mdtp_cd
+        type: TEXT
+        description: File format of the track.
+        values:
+          MP3: MPEG audio file
+          AAC: AAC audio file
+          PAAC: Purchased AAC audio file
+          PRAAC: Protected AAC audio file
+          PRM4V: Protected MPEG-4 video file (the only video format)
+        status: draft
+      - name: dur_ms
+        type: INTEGER
+        description: Track length.
+        unit: milliseconds
+        convert: dur_ms / 60000.0 gives minutes
+        status: draft
+      - name: unit_prc_cents
+        type: INTEGER
+        description: Current list price of the track.
+        unit: US cents
+        status: draft
+
+  - name: gnr
+    description: Music genres.
+    grain: One row per genre.
+    primary_key: [gnr_id]
+    columns:
+      - name: gnr_id
+        type: INTEGER
+        description: Unique genre identifier.
+        status: draft
+      - name: gnr_nm
+        type: TEXT
+        description: Genre name (Rock, Jazz, Metal, ...).
+        synonyms: [genre, style, category]
+        status: draft
+    status: draft
+
+  - name: plst
+    description: Curated playlists.
+    grain: One row per playlist.
+    primary_key: [plst_id]
+    columns:
+      - name: plst_id
+        type: INTEGER
+        description: Unique playlist identifier.
+        status: draft
+      - name: plst_nm
+        type: TEXT
+        description: Playlist name.
+        note: Some names repeat across different plst_id values.
+        status: draft
+    status: draft
+
+  - name: plst_trk
+    description: Which tracks are on which playlists (bridge table).
+    grain: One row per track per playlist.
+    primary_key: [plst_id, trk_id]
+    columns:
+      - name: plst_id
+        type: INTEGER
+        references: plst.plst_id
+        status: draft
+      - name: trk_id
+        type: INTEGER
+        references: trk.trk_id
+        status: draft
+    status: draft
+
+# ---------------------------------------------------------------------
+# RELATIONSHIPS
+# No foreign keys are declared in this database. All of these were
+# documented by a person (declared_in_db: false).
+# ---------------------------------------------------------------------
+relationships:
+  - name: invoice_customer
+    from: inv.cust_id
+    to: cust.cust_id
+    cardinality: many_to_one
+    join: "inv i JOIN cust c ON c.cust_id = i.cust_id"
+    declared_in_db: false
+    preferred: true
+    status: draft
+
+  - name: line_invoice
+    from: inv_ln.inv_id
+    to: inv.inv_id
+    cardinality: many_to_one
+    join: "inv_ln l JOIN inv i ON i.inv_id = l.inv_id"
+    declared_in_db: false
+    preferred: true
+    warning: Fan-out. After this join, do not SUM inv.tot_cents; use line amounts.
+    status: draft
+
+  - name: line_track
+    from: inv_ln.trk_id
+    to: trk.trk_id
+    cardinality: many_to_one
+    join: "inv_ln l JOIN trk t ON t.trk_id = l.trk_id"
+    declared_in_db: false
+    preferred: true
+    status: draft
+
+  - name: track_genre
+    from: trk.gnr_id
+    to: gnr.gnr_id
+    cardinality: many_to_one
+    join: "trk t JOIN gnr g ON g.gnr_id = t.gnr_id"
+    declared_in_db: false
+    preferred: true
+    status: draft
+
+  - name: playlist_tracks
+    from: plst.plst_id
+    to: trk.trk_id
+    cardinality: many_to_many
+    bridge: plst_trk (plst_id, trk_id)
+    join: >
+      plst p JOIN plst_trk pt ON pt.plst_id = p.plst_id
+             JOIN trk t ON t.trk_id = pt.trk_id
+    declared_in_db: false
+    status: draft
+
+  - name: customer_support_rep
+    from: cust.sup_rep_id
+    to: emp.emp_id
+    cardinality: many_to_one
+    join: "cust c JOIN emp e ON e.emp_id = c.sup_rep_id"
+    role: support representative
+    declared_in_db: false
+    status: draft
+
+  - name: employee_manager
+    from: emp.rpt_to
+    to: emp.emp_id
+    cardinality: many_to_one
+    join: "emp e LEFT JOIN emp m ON m.emp_id = e.rpt_to"   # left: the top manager has no manager
+    role: manager (self-join; alias the table twice)
+    declared_in_db: false
+    status: draft
+
+# ---------------------------------------------------------------------
+# METRICS
+# Business definitions as executable rules. These come from a person.
+# ---------------------------------------------------------------------
+metrics:
+  - name: revenue
+    display_name: Revenue
+    description: Money from track sales, in US dollars, computed from invoice lines.
+    synonyms: [sales, total sales, income, turnover]
+    expression: SUM(l.unit_prc_cents * l.qty) / 100.0
+    base_table: inv_ln l
+    required_joins: [line_invoice]     # for inv_dt and billing country
+    filters: []
+    time_column: i.inv_dt
+    unit: USD
+    dimensions:
+      genre: "via line_track, track_genre -> g.gnr_nm"
+      billing_country: "via line_invoice -> i.bill_cntry_cd"
+      customer_country: "via line_invoice, invoice_customer -> c.cntry_cd"
+      support_rep: "via line_invoice, invoice_customer, customer_support_rep"
+      media_type: "via line_track -> t.mdtp_cd"
+    note: >
+      Line-level so it can be broken down by genre or track. For invoice-level
+      totals with no line breakdown, SUM(i.tot_cents) / 100.0 on inv alone gives
+      the same total; never mix the two in one query.
+    owner: Project lead
+    status: verified
+    verified_by: Project Lead
+    verified_on: 11/23/2026
+
+  - name: units_sold
+    display_name: Units sold
+    description: Number of track units sold.
+    synonyms: [tracks sold, downloads, units, sales volume]
+    expression: SUM(l.qty)
+    base_table: inv_ln l
+    time_column: i.inv_dt
+    unit: count
+    owner: Project lead
+    status: verified
+
+  - name: invoice_count
+    display_name: Number of invoices
+    description: Count of distinct invoices.
+    synonyms: [orders, number of orders, purchases, transactions]
+    expression: COUNT(DISTINCT i.inv_id)
+    base_table: inv i
+    time_column: i.inv_dt
+    unit: count
+    owner: Project lead
+    status: verified
+
+  - name: active_customers
+    display_name: Active customers
+    description: Customers with at least one invoice in a period.
+    expression: COUNT(DISTINCT i.cust_id)
+    base_table: inv i
+    time_column: i.inv_dt
+    default_period: last 12 months of data
+    owner: Project lead
+    status: verified
+
+# ---------------------------------------------------------------------
+# BUSINESS RULES
+# Choices a person must make; the generator follows them.
+# ---------------------------------------------------------------------
+rules:
+  - name: country_for_sales
+    rule: Sales by country' uses bill_cntry_cd
+    status: verified
+  - name: relative_dates
+    rule: >
+      This is a historical dataset. "Last year" and "recent" mean relative to
+      the latest inv_dt in the data, not today's date.
+    status: verified
+  - name: no_personal_data_in_answers
+    rule: Do not return eml. Names only when the question asks for a named person.
+    status: verified
+
+# ---------------------------------------------------------------------
+# VOCABULARY
+# ---------------------------------------------------------------------
+vocabulary:
+  - term: United Kingdom
+    also: [UK, Britain, England]
+    maps_to: "cntry_cd = 'GB'"
+    status: verified
+  - term: United States
+    also: [US, USA, America]
+    maps_to: "cntry_cd = 'US'"
+    status: verified
+  - term: Czech Republic
+    also: [Czechia]
+    maps_to: "cntry_cd = 'CZ'"
+    status: verified
+  - term: video
+    also: [videos, music video]
+    maps_to: "trk.mdtp_cd = 'PRM4V'"
+    status: verified
+  - term: song
+    also: [track, tune]
+    maps_to: "trk"
+    status: verified
+  - term: sales rep
+    also: [support rep, account rep]
+    maps_to: "relationship customer_support_rep"
+    status: verified
+
+# ---------------------------------------------------------------------
+# VERIFIED EXAMPLES
+# Separate from the gold set and the held-out set.
+# ---------------------------------------------------------------------
+examples:
+  - question: "Revenue by genre, highest first"
+    sql: |
+      SELECT g.gnr_nm, SUM(l.unit_prc_cents * l.qty) / 100.0 AS revenue
+      FROM inv_ln l
+      JOIN trk t ON t.trk_id = l.trk_id
+      JOIN gnr g ON g.gnr_id = t.gnr_id
+      GROUP BY g.gnr_nm
+      ORDER BY revenue DESC;
+    uses: [revenue, line_track, track_genre]
+    status: verified
+
+  - question: "Which employees report to each manager?"
+    sql: |
+      SELECT m.fst_nm || ' ' || m.lst_nm AS manager,
+             e.fst_nm || ' ' || e.lst_nm AS employee
+      FROM emp e
+      LEFT JOIN emp m ON m.emp_id = e.rpt_to
+      ORDER BY manager, employee;
+    uses: [employee_manager]
+    status: verified
+
+  - question: "How many tracks are on each playlist?"
+    sql: |
+      SELECT p.plst_id, p.plst_nm, COUNT(pt.trk_id) AS tracks
+      FROM plst p
+      LEFT JOIN plst_trk pt ON pt.plst_id = p.plst_id
+      GROUP BY p.plst_id, p.plst_nm
+      ORDER BY tracks DESC;
+    uses: [playlist_tracks]
+    status: verified
+
+# ---------------------------------------------------------------------
+# OPEN QUESTIONS
+# ---------------------------------------------------------------------
+open_questions:
+  - item: rules.country_for_sales
+    question: Billing country or customer home country for "sales by country"?
+    ask: Project lead
+  - item: metrics.active_customers
+    question: What period defines "active"?
+    ask: Project lead
+  - item: layer.data_period
+    question: First and last invoice date in our Chinook copy.
+    ask: Tanishka (profiler)
+  - item: tables.alb, tables.art
+    question: Not yet documented.
+    ask: Tanishka (draft from profiler, project lead reviews)
