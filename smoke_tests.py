@@ -25,9 +25,18 @@ TESTS = [
 ]
 
 
+def connect(dbname):
+    try:
+        return psycopg2.connect(host="localhost", port=5432, dbname=dbname, user="agent_ro",
+                                password=os.environ["AGENT_RO_PASSWORD"])
+    except psycopg2.OperationalError as e:
+        reason = str(e).strip()
+    # Raised out here so the traceback leaves out psycopg2's frame, which holds the password.
+    raise ConnectionError(f"Cannot connect to {dbname} as agent_ro: {reason}")
+
+
 def query(dbname, sql):
-    conn = psycopg2.connect(host="localhost", port=5432, dbname=dbname, user="agent_ro",
-                            password=os.environ["AGENT_RO_PASSWORD"])
+    conn = connect(dbname)
     try:
         with conn.cursor() as cur:
             cur.execute(f"SELECT * FROM ({sql}) AS q LIMIT {ROW_LIMIT}")

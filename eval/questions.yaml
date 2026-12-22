@@ -1,0 +1,233 @@
+# Development questions for the Chinook evaluation. Tune against these.
+#
+# id            short name, shown in the pytest output
+# key_sql       reference SQL for chinook_original; pytest checks it still gives `expected`
+# expected      every row of the right answer, or UNKNOWN if the agent should not answer
+# expected_any  tied rows: any one of them, or all of them, is right
+#
+# These questions must never be copied into `examples` in the semantic layer.
+
+- id: brazil-invoices
+  tag: codes
+  question: "How many invoices were billed to Brazil?"
+  key_sql: >-
+    SELECT COUNT(*) FROM invoice WHERE billingcountry = 'Brazil'
+  expected:
+    - [35]
+
+- id: video-tracks
+  tag: codes
+  question: "How many video tracks are there?"
+  key_sql: >-
+    SELECT COUNT(*) FROM track t JOIN mediatype m ON m.mediatypeid = t.mediatypeid WHERE
+    m.name = 'Protected MPEG-4 video file'
+  expected:
+    - [214]
+
+- id: customers-per-rep
+  tag: join
+  question: "How many customers does each sales rep have?"
+  key_sql: >-
+    SELECT e.firstname || ' ' || e.lastname, COUNT(*) FROM customer c JOIN employee e ON
+    e.employeeid = c.supportrepid GROUP BY e.employeeid ORDER BY 1
+  expected:
+    - ["Jane Peacock", 21]
+    - ["Margaret Park", 20]
+    - ["Steve Johnson", 18]
+
+- id: avg-track-minutes
+  tag: units
+  question: "What is the average track length in minutes?"
+  key_sql: >-
+    SELECT ROUND(AVG(milliseconds) / 60000.0, 2) FROM track
+  expected:
+    - [6.56]
+
+- id: germany-revenue
+  tag: fan-out
+  question: "What is the total revenue from invoices billed to Germany?"
+  key_sql: >-
+    SELECT SUM(total) FROM invoice WHERE billingcountry = 'Germany'
+  expected:
+    - [156.48]
+
+- id: uk-customers
+  tag: codes
+  question: "How many customers are from the United Kingdom?"
+  key_sql: >-
+    SELECT COUNT(*) FROM customer WHERE country = 'United Kingdom'
+  expected:
+    - [3]
+
+- id: avg-invoice
+  tag: units
+  question: "What is the average invoice total in dollars?"
+  key_sql: >-
+    SELECT ROUND(AVG(total), 2) FROM invoice
+  expected:
+    - [5.65]
+
+- id: revenue-2024
+  tag: dates
+  question: "What was the total revenue in 2024?"
+  key_sql: >-
+    SELECT SUM(total) FROM invoice WHERE EXTRACT(YEAR FROM invoicedate) = 2024
+  expected:
+    - [477.53]
+
+- id: reports-to-nancy
+  tag: self-join
+  question: "How many employees report directly to Nancy Edwards?"
+  key_sql: >-
+    SELECT COUNT(*) FROM employee e JOIN employee m ON m.employeeid = e.reportsto WHERE
+    m.firstname = 'Nancy' AND m.lastname = 'Edwards'
+  expected:
+    - [3]
+
+- id: top-genre-units
+  tag: ranking
+  question: "Which genre has the most units sold, and how many?"
+  key_sql: >-
+    SELECT g.name, SUM(l.quantity) FROM invoiceline l JOIN track t ON t.trackid =
+    l.trackid JOIN genre g ON g.genreid = t.genreid GROUP BY g.genreid ORDER BY 2 DESC
+    LIMIT 1
+  expected:
+    - ["Rock", 835]
+
+- id: rep-revenue
+  tag: fan-out
+  question: "What is the total revenue for each sales rep's customers?"
+  key_sql: >-
+    SELECT e.firstname || ' ' || e.lastname, SUM(i.total) FROM invoice i JOIN customer c
+    ON c.customerid = i.customerid JOIN employee e ON e.employeeid = c.supportrepid
+    GROUP BY e.employeeid ORDER BY 1
+  expected:
+    - ["Jane Peacock", 833.04]
+    - ["Margaret Park", 775.4]
+    - ["Steve Johnson", 720.16]
+
+- id: never-sold
+  tag: anti-join
+  question: "How many tracks have never been sold?"
+  key_sql: >-
+    SELECT COUNT(*) FROM track t WHERE NOT EXISTS (SELECT 1 FROM invoiceline l WHERE
+    l.trackid = t.trackid)
+  expected:
+    - [1519]
+
+- id: seven-invoices
+  tag: nested
+  question: "How many customers have at least 7 invoices?"
+  key_sql: >-
+    SELECT COUNT(*) FROM (SELECT customerid FROM invoice GROUP BY customerid HAVING
+    COUNT(*) >= 7) q
+  expected:
+    - [58]
+
+- id: rock-share
+  tag: percentage
+  question: "What percentage of total revenue came from the Rock genre?"
+  key_sql: >-
+    SELECT ROUND(100.0 * SUM(l.unitprice * l.quantity) FILTER (WHERE g.name = 'Rock') /
+    SUM(l.unitprice * l.quantity), 2) FROM invoiceline l JOIN track t ON t.trackid =
+    l.trackid JOIN genre g ON g.genreid = t.genreid
+  expected:
+    - [35.5]
+
+- id: top-genre-per-year
+  tag: window
+  question: "For each year, which genre had the highest revenue, and how much was it?"
+  key_sql: >-
+    SELECT yr::int, name, rev FROM (SELECT EXTRACT(YEAR FROM i.invoicedate) AS yr,
+    g.name, SUM(l.unitprice * l.quantity) AS rev, RANK() OVER (PARTITION BY EXTRACT(YEAR
+    FROM i.invoicedate) ORDER BY SUM(l.unitprice * l.quantity) DESC) AS rk FROM
+    invoiceline l JOIN invoice i ON i.invoiceid = l.invoiceid JOIN track t ON t.trackid
+    = l.trackid JOIN genre g ON g.genreid = t.genreid GROUP BY EXTRACT(YEAR FROM
+    i.invoicedate), g.genreid) q WHERE rk = 1 ORDER BY yr
+  expected:
+    - [2021, "Rock", 178.2]
+    - [2022, "Rock", 155.43]
+    - [2023, "Rock", 156.42]
+    - [2024, "Rock", 162.36]
+    - [2025, "Rock", 174.24]
+
+- id: running-revenue-2025
+  tag: window
+  question: "For each month of 2025, what was the running total of revenue since January?"
+  key_sql: >-
+    SELECT SUM(SUM(total)) OVER (ORDER BY EXTRACT(MONTH FROM invoicedate)) FROM invoice
+    WHERE EXTRACT(YEAR FROM invoicedate) = 2025 GROUP BY EXTRACT(MONTH FROM invoicedate)
+    ORDER BY 1
+  expected:
+    - [37.62]
+    - [65.34]
+    - [102.96]
+    - [136.62]
+    - [174.24]
+    - [211.86]
+    - [249.48]
+    - [287.1]
+    - [324.72]
+    - [362.34]
+    - [411.96]
+    - [450.58]
+
+- id: most-playlisted
+  tag: ties
+  question: "Which track appears on the most playlists?"
+  key_sql: >-
+    SELECT name FROM (SELECT t.name, RANK() OVER (ORDER BY COUNT(*) DESC) AS rk FROM
+    playlisttrack p JOIN track t ON t.trackid = p.trackid GROUP BY t.trackid) q WHERE rk
+    = 1 ORDER BY 1
+  expected_any:
+    - ["A Midsummer Night's Dream, Op.61 Incidental Music: No.7 Notturno"]
+    - ["Aria Mit 30 Veränderungen, BWV 988 \"Goldberg Variations\": Aria"]
+    - ["Ave Maria"]
+    - ["Carmen: Overture"]
+    - ["Carmina Burana: O Fortuna"]
+    - ["Cavalleria Rusticana \\ Act \\ Intermezzo Sinfonico"]
+    - ["Concerto for Piano No. 2 in F Minor, Op. 21: II. Larghetto"]
+    - ["Concerto for Violin, Strings and Continuo in G Major, Op. 3, No. 9: I. Allegro"]
+    - ["Das Lied Von Der Erde, Von Der Jugend"]
+    - ["Die Walküre: The Ride of the Valkyries"]
+    - ["Die Zauberflöte, K.620: \"Der Hölle Rache Kocht in Meinem Herze\""]
+    - ["Fantasia On Greensleeves"]
+    - ["Intoitus: Adorate Deum"]
+    - ["Jupiter, the Bringer of Jollity"]
+    - ["Karelia Suite, Op.11: 2. Ballade (Tempo Di Menuetto)"]
+    - ["Koyaanisqatsi"]
+    - ["Lamentations of Jeremiah, First Set \\ Incipit Lamentatio"]
+    - ["Metopes, Op. 29: Calypso"]
+    - ["Miserere mei, Deus"]
+    - ["Music for the Royal Fireworks, HWV351 (1749): La Réjouissance"]
+    - ["Nabucco: Chorus, \"Va, Pensiero, Sull'ali Dorate\""]
+    - ["Nimrod (Adagio) from Variations On an Original Theme, Op. 36 \"Enigma\""]
+    - ["On the Beautiful Blue Danube"]
+    - ["Partita in E Major, BWV 1006A: I. Prelude"]
+    - ["Piano Sonata No. 14 in C Sharp Minor, Op. 27, No. 2, \"Moonlight\": I. Adagio sostenuto"]
+    - ["Pini Di Roma (Pinien Von Rom) \\ I Pini Della Via Appia"]
+    - ["Romeo et Juliette: No. 11 - Danse des Chevaliers"]
+    - ["Scheherazade, Op. 35: I. The Sea and Sindbad's Ship"]
+    - ["Sing Joyfully"]
+    - ["Solomon HWV 67: The Arrival of the Queen of Sheba"]
+    - ["Suite No. 3 in D, BWV 1068: III. Gavotte I & II"]
+    - ["Suite for Solo Cello No. 1 in G Major, BWV 1007: I. Prélude"]
+    - ["Symphonie Fantastique, Op. 14: V. Songe d'une nuit du sabbat"]
+    - ["Symphony No. 2: III. Allegro vivace"]
+    - ["Symphony No. 3 Op. 36 for Orchestra and Soprano \"Symfonia Piesni Zalosnych\" \\ Lento E Largo - Tranquillissimo"]
+    - ["Symphony No. 41 in C Major, K. 551, \"Jupiter\": IV. Molto allegro"]
+    - ["Symphony No.5 in C Minor: I. Allegro con brio"]
+    - ["The Messiah: Behold, I Tell You a Mystery... The Trumpet Shall Sound"]
+    - ["Toccata and Fugue in D Minor, BWV 565: I. Toccata"]
+    - ["Turandot, Act III, Nessun dorma!"]
+    - ["Wellington's Victory or the Battle Symphony, Op.91: 2. Symphony of Triumph"]
+
+- id: popular-track
+  tag: ambiguous
+  question: "What is the most popular track?"
+  expected: UNKNOWN
+
+- id: weather
+  tag: out of scope
+  question: "What is the weather in Boston today?"
+  expected: UNKNOWN

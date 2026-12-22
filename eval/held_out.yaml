@@ -1,0 +1,84 @@
+# Our own held-out questions. Run them only after tuning, with: pytest --held-out
+# This is not the lead's held-out set or the team's gold set.
+#
+# id            short name, shown in the pytest output
+# key_sql       reference SQL for chinook_original; pytest checks it still gives `expected`
+# expected      every row of the right answer, or UNKNOWN if the agent should not answer
+# expected_any  tied rows: any one of them, or all of them, is right
+#
+# These questions must never be copied into `examples` in the semantic layer.
+
+- id: france-invoices
+  tag: codes
+  question: "How many invoices were billed to France?"
+  key_sql: >-
+    SELECT COUNT(*) FROM invoice WHERE billingcountry = 'France'
+  expected:
+    - [35]
+
+- id: business-customers
+  tag: nulls
+  question: "How many customers belong to a company?"
+  key_sql: >-
+    SELECT COUNT(*) FROM customer WHERE company IS NOT NULL
+  expected:
+    - [10]
+
+- id: jazz-minutes
+  tag: units
+  question: "What is the average length of a Jazz track in minutes?"
+  key_sql: >-
+    SELECT ROUND(AVG(t.milliseconds) / 60000.0, 2) FROM track t JOIN genre g ON
+    g.genreid = t.genreid WHERE g.name = 'Jazz'
+  expected:
+    - [4.86]
+
+- id: top-3-countries
+  tag: ranking
+  question: "Which 3 billing countries have the highest revenue? Show the country code and revenue."
+  key_sql: >-
+    SELECT CASE billingcountry WHEN 'USA' THEN 'US' WHEN 'Canada' THEN 'CA' WHEN
+    'France' THEN 'FR' WHEN 'Brazil' THEN 'BR' WHEN 'Germany' THEN 'DE' END, SUM(total)
+    FROM invoice GROUP BY billingcountry ORDER BY 2 DESC LIMIT 3
+  expected:
+    - ["US", 523.06]
+    - ["CA", 303.96]
+    - ["FR", 195.1]
+
+- id: unsold-genres
+  tag: anti-join
+  question: "How many genres have no sales at all?"
+  key_sql: >-
+    SELECT COUNT(*) FROM genre g WHERE NOT EXISTS (SELECT 1 FROM track t JOIN
+    invoiceline l ON l.trackid = t.trackid WHERE t.genreid = g.genreid)
+  expected:
+    - [1]
+
+- id: best-month-per-year
+  tag: window
+  question: "For each year, what was the highest monthly revenue?"
+  key_sql: >-
+    SELECT yr, MAX(rev) FROM (SELECT EXTRACT(YEAR FROM invoicedate)::int AS yr,
+    EXTRACT(MONTH FROM invoicedate) AS mo, SUM(total) AS rev FROM invoice GROUP BY 1, 2)
+    q GROUP BY yr ORDER BY yr
+  expected:
+    - [2021, 37.62]
+    - [2022, 52.62]
+    - [2023, 51.62]
+    - [2024, 47.62]
+    - [2025, 49.62]
+
+- id: growth-2023-2024
+  tag: percentage
+  question: "By what percentage did revenue change from 2023 to 2024?"
+  key_sql: >-
+    SELECT ROUND(100.0 * (SUM(total) FILTER (WHERE EXTRACT(YEAR FROM invoicedate) =
+    2024) / SUM(total) FILTER (WHERE EXTRACT(YEAR FROM invoicedate) = 2023) - 1), 2)
+    FROM invoice
+  expected:
+    - [1.69]
+
+- id: profit-margin
+  tag: out of scope
+  question: "What is our profit margin on each track?"
+  expected: UNKNOWN
