@@ -30,7 +30,9 @@ class OllamaBackend:
             },
             timeout=600,
         )
-        reply.raise_for_status()
+        if not reply.ok:    # Ollama puts the real reason in the reply, e.g. not enough memory
+            raise requests.HTTPError(f"Ollama error {reply.status_code}: {reply.text[:500]}",
+                                     response=reply)
         data = reply.json()
         self.stats = {
             "prompt_tokens": data.get("prompt_eval_count"),
@@ -90,7 +92,9 @@ class GeminiBackend:
                 }
                 return self.read_text(data)
             # 429 = too many requests, 503 = busy. Waiting helps, unless the daily limit is used up.
-            can_retry = reply.status_code in (429, 503) and "PerDay" not in reply.text
+            # Google writes that limit as "PerDay" in one place and "per day" in another.
+            daily = re.search(r"per[\s_-]*day", reply.text, re.IGNORECASE)
+            can_retry = reply.status_code in (429, 503) and not daily
             if not can_retry or attempt == self.tries:
                 raise requests.HTTPError(f"Gemini error {reply.status_code}: {reply.text[:500]}",
                                          response=reply)

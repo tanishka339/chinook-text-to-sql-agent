@@ -81,14 +81,19 @@ def run(request):
     use_skill = request.config.getoption("skill")
     held_out = request.config.getoption("held_out")
     system = build_system(("verified", "draft"), use_skill)
+    problem = None
     try:
         backend = get_backend(request.config.getoption("backend"), request.config.getoption("model"))
         if backend.needs_warmup:
             backend.generate("Reply with OK.", "OK")    # load the model, so it is not timed
     except RuntimeError as e:
-        pytest.fail(str(e), pytrace=False)
+        problem = str(e)
+    except requests.ConnectionError:
+        problem = f"Cannot reach the model at {backend.url}. Is Ollama running?"
     except requests.RequestException as e:
-        pytest.fail(f"Cannot reach the model. Is Ollama running? {e}", pytrace=False)
+        problem = f"The model is running but could not answer. {e}"
+    if problem:     # raised out here, so pytest does not also print the original error
+        pytest.fail(problem, pytrace=False)
 
     started = datetime.now()
     records = []
@@ -124,7 +129,9 @@ def run(request):
         if is_new:
             writer.writeheader()
         writer.writerow(summary)
-    print(f"\n{summary['passed']} of {summary['total']} passed. Details: {path}")
+    unanswered = sum(r["outcome"] == "MODEL ERROR" for r in records)
+    note = f" {unanswered} got no answer from the model, so run those again." if unanswered else ""
+    print(f"\n{summary['passed']} of {summary['total']} passed.{note} Details: {path}")
 
 
 def answer(case, backend, system, t):
