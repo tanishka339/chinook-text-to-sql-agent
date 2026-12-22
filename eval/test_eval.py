@@ -5,7 +5,9 @@
     pytest --skill --label with-skill      the same, with the SKILL.md in the prompt
     pytest --model qwen2.5-coder:7b        another local model
     pytest --backend gemini                Google's Gemini API (Chinook data only)
+    pytest --semantic                      the semantic layer question bank
     pytest --held-out                      held-out questions, only after tuning
+                                           (add --semantic for the bank's own held-out set)
     pytest -k answer_key                   check the saved answers only, no model needed
 
 It builds on smoke_tests.py: the agent's SQL runs on chinook_cryptic and its
@@ -40,12 +42,19 @@ def load_cases(name):
     return yaml.safe_load((HERE / name).read_text(encoding="utf-8"))
 
 
+def question_file(config):
+    """The file of questions this run uses."""
+    prefix = "semantic_" if config.getoption("semantic") else ""
+    return prefix + ("held_out.yaml" if config.getoption("held_out") else "questions.yaml")
+
+
 def pytest_generate_tests(metafunc):
     if "case" in metafunc.fixturenames:
-        name = "held_out.yaml" if metafunc.config.getoption("held_out") else "questions.yaml"
-        cases = load_cases(name)
-        if metafunc.function is test_answer_key:
-            cases = [c for c in cases if "key_sql" in c]
+        cases = load_cases(question_file(metafunc.config))
+        needs = {test_answer_key: "key_sql", test_known_mistake: "wrong_sql",
+                 test_meanings: "meanings"}.get(metafunc.function)
+        if needs:
+            cases = [c for c in cases if needs in c]
         metafunc.parametrize("case", cases, ids=[c["id"] for c in cases])
 
 
@@ -79,7 +88,7 @@ def database_ready():
 def run(request):
     """Set up the model once, collect one record per question, save them at the end."""
     use_skill = request.config.getoption("skill")
-    held_out = request.config.getoption("held_out")
+    questions = question_file(request.config)
     system = build_system(("verified", "draft"), use_skill)
     problem = None
     try:
@@ -101,7 +110,6 @@ def run(request):
     if not records:
         return
 
-    questions = "held_out.yaml" if held_out else "questions.yaml"
     summary = {
         "started": started.isoformat(timespec="seconds"),
         "label": request.config.getoption("label"),
@@ -139,7 +147,8 @@ def answer(case, backend, system, t):
     rec = {"id": case["id"], "tag": case["tag"], "question": case["question"],
            "expected": case.get("expected", case.get("expected_any")),
            "outcome": None, "compiles": None, "generate_s": None, "query_s": None,
-           "sql": None, "rows": None, "error": None, "trace": t.id}
+           "sql": None, "rows": None, "error": None, "trace": t.id,
+           "probes": case.get("probes"), "known_mistake": False}
 
     start = time.perf_counter()
     try:
@@ -188,6 +197,8 @@ def answer(case, backend, system, t):
         rec["outcome"] = "SHOULD BE UNKNOWN"
     else:
         rec["outcome"] = "PASS" if is_correct(case, rows) else "WRONG RESULT"
+        if rec["outcome"] != "PASS" and "wrong_answer" in case:
+            rec["known_mistake"] = is_correct({"expected": case["wrong_answer"]}, rows)
     return rec
 
 
@@ -195,6 +206,20 @@ def test_answer_key(case):
     """The saved answer still matches the original database."""
     rows = query("chinook_original", case["key_sql"])
     assert is_correct(case, rows), f"saved answer is out of date, key SQL returned {rows[:5]}"
+
+
+def test_known_mistake(case):
+    """The likely mistake still gives its saved answer, and the evaluation marks it wrong."""
+    rows = query("chinook_cryptic", case["wrong_sql"])
+    assert is_correct({"expected": case["wrong_answer"]}, rows), f"wrong_sql returned {rows[:5]}"
+    assert not is_correct(case, rows), "the mistake gives the right answer, so it tests nothing"
+
+
+def test_meanings(case):
+    """Each possible meaning of an undefined term still gives its saved answer."""
+    for m in case["meanings"]:
+        rows = query("chinook_original", m["key_sql"])
+        assert is_correct(m, rows), f"{m['meaning']}: key SQL returned {rows[:5]}"
 
 
 def test_not_in_examples(case):
@@ -212,8 +237,12 @@ def test_agent(case, run):
         t.finish(rec["outcome"])
     records.append(rec)
     if rec["outcome"] != "PASS":
+        hint = ""
+        if "if_wrong" in case:
+            mistake = "This is the mistake saved as wrong_sql.\n" if rec["known_mistake"] else ""
+            hint = f"\n{mistake}tests: {case['probes']}\nlook at: {case['if_wrong']}"
         pytest.fail(f"{rec['outcome']}: {case['question']}\n"
                     f"SQL: {rec['sql']}\n"
                     f"error: {rec['error']}\n"
                     f"expected: {str(rec['expected'])[:300]}\n"
-                    f"got: {str(rec['rows'])[:300]}", pytrace=False)
+                    f"got: {str(rec['rows'])[:300]}{hint}", pytrace=False)

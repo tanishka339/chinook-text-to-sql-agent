@@ -84,10 +84,20 @@ pytest --label baseline               run the development questions
 pytest --skill --label with-skill     same questions, with the skill in the prompt
 pytest --model qwen2.5-coder:7b       another local model
 pytest --backend gemini               Gemini, needs GEMINI_API_KEY
+pytest --semantic                     the semantic layer question bank
 pytest --held-out                     held-out questions, only after tuning
+pytest --semantic --held-out          the bank's own held-out questions, only after tuning
 ```
 
 Each run saves the SQL, whether it compiled, the timings and the result of every question to a JSON file in `eval/results/`, and adds one line to `eval/results/history.csv`. Change one thing between runs. Only compare the scores of two runs that have the same `questions_version`; `yaml_version` and `skill_version` show what else changed.
+
+### Semantic layer question bank
+
+`eval/semantic_questions.yaml` has 45 questions that each test one part of the semantic layer, and `eval/semantic_held_out.yaml` has 12 more on the same gaps. Each question names the YAML entry it tests (`probes`) and what to look at when the agent fails (`if_wrong`). Most also save a likely mistake and the number it returns, so a failed run can say "this is the mistake saved as wrong_sql".
+
+To use it: run `pytest --semantic`, pick one failure, change the one YAML entry it points to (as `draft`), and run both sets again. For an undocumented table or undefined term the right answer is UNKNOWN until the layer covers it. `meanings` holds the answers for later.
+
+Three definitions cannot be tested by comparing results on Chinook, because the right and wrong columns hold the same values: billing country and customer country never differ, the price on every invoice line equals the list price, and every line has a quantity of 1.
 
 ## Status
 
