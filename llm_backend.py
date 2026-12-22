@@ -13,8 +13,10 @@ class OllamaBackend:
     def __init__(self, model="qwen2.5-coder:3b", url="http://localhost:11434"):
         self.model = model
         self.url = url
+        self.stats = {}     # facts about the last call, for the trace log
 
     def generate(self, system, user):
+        self.stats = {}
         reply = requests.post(
             f"{self.url}/api/chat",
             json={
@@ -31,7 +33,14 @@ class OllamaBackend:
         if not reply.ok:    # Ollama puts the real reason in the reply, e.g. not enough memory
             raise requests.HTTPError(f"Ollama error {reply.status_code}: {reply.text[:500]}",
                                      response=reply)
-        return reply.json()["message"]["content"]
+        data = reply.json()
+        self.stats = {
+            "prompt_tokens": data.get("prompt_eval_count"),
+            "reply_tokens": data.get("eval_count"),
+            "load_s": round(data.get("load_duration", 0) / 1e9, 2),     # Ollama counts nanoseconds
+            "stopped_because": data.get("done_reason"),
+        }
+        return data["message"]["content"]
 
 
 class GeminiBackend:
@@ -55,8 +64,10 @@ class GeminiBackend:
         self.model = model
         self.tries = tries
         self.waited = 0     # seconds the last call spent waiting for a rate limit
+        self.stats = {}     # facts about the last call, for the trace log
 
     def generate(self, system, user):
+        self.stats = {}
         self.waited = 0
         for attempt in range(1, self.tries + 1):
             # The key goes in a header, not the URL, so it cannot show up in error messages.
@@ -71,7 +82,15 @@ class GeminiBackend:
                 timeout=600,
             )
             if reply.ok:
-                return self.read_text(reply.json())
+                data = reply.json()
+                usage = data.get("usageMetadata", {})
+                self.stats = {
+                    "prompt_tokens": usage.get("promptTokenCount"),
+                    "reply_tokens": usage.get("candidatesTokenCount"),
+                    "waited_s": self.waited,
+                    "stopped_because": (data.get("candidates") or [{}])[0].get("finishReason"),
+                }
+                return self.read_text(data)
             # 429 = too many requests, 503 = busy. Waiting helps, unless the daily limit is used up.
             # Google writes that limit as "PerDay" in one place and "per day" in another.
             daily = re.search(r"per[\s_-]*day", reply.text, re.IGNORECASE)

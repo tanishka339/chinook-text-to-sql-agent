@@ -1,0 +1,797 @@
+# Semantic layer question bank. Each question tests one part of the layer. Tune against these.
+# Run with: pytest --semantic
+#
+# id            short name, shown in the pytest output
+# tag           the kind of semantic layer gap the question tests
+# probes        the part of semantic_layer_postgres.yaml it tests
+# key_sql       reference SQL for chinook_original; pytest checks it still gives `expected`
+# expected      every row of the right answer, or UNKNOWN if the agent should not answer
+# wrong_sql     a likely mistake, for chinook_cryptic; pytest checks it still gives `wrong_answer`
+# wrong_answer  what that mistake returns, so a failed run can say which mistake was made
+# if_wrong      what to look at in the semantic layer when the agent fails
+# meanings      possible definitions, with the answer each one would give. Nobody has
+#               chosen one yet, so the right reply is still UNKNOWN. After the lead decides,
+#               update the YAML first, then move that key_sql and answer up into the question.
+#
+# These questions must never be copied into `examples` in the semantic layer.
+
+# --- Synonyms: does the layer connect everyday words to a metric or table?
+
+- id: turnover-2023
+  tag: synonym
+  question: "What was our turnover in 2023?"
+  probes: metrics.revenue.synonyms
+  key_sql: >-
+    SELECT SUM(total) FROM invoice WHERE EXTRACT(YEAR FROM invoicedate) = 2023
+  expected:
+    - [469.58]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM inv WHERE EXTRACT(YEAR FROM inv_dt) = 2023
+  wrong_answer:
+    - [83]
+  if_wrong: >-
+    Synonyms are in the YAML, but build_context() never prints them, so the model cannot
+    see this one.
+
+- id: sales-q1-2025
+  tag: synonym
+  question: "What were our sales in the first quarter of 2025?"
+  probes: metrics.revenue.synonyms
+  key_sql: >-
+    SELECT SUM(total) FROM invoice WHERE invoicedate >= DATE '2025-01-01' AND
+    invoicedate < DATE '2025-04-01'
+  expected:
+    - [102.96]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM inv WHERE inv_dt >= DATE '2025-01-01' AND inv_dt < DATE
+    '2025-04-01'
+  wrong_answer:
+    - [19]
+  if_wrong: >-
+    Synonyms are in the YAML, but build_context() never prints them, so the model cannot
+    see this one. "Sales" means revenue, not a count of invoices.
+
+- id: downloads-2025
+  tag: synonym
+  question: "How many downloads were there in 2025?"
+  probes: metrics.units_sold.synonyms
+  key_sql: >-
+    SELECT SUM(l.quantity) FROM invoiceline l JOIN invoice i ON i.invoiceid =
+    l.invoiceid WHERE EXTRACT(YEAR FROM i.invoicedate) = 2025
+  expected:
+    - [442]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM inv WHERE EXTRACT(YEAR FROM inv_dt) = 2025
+  wrong_answer:
+    - [80]
+  if_wrong: >-
+    Synonyms are in the YAML, but build_context() never prints them, so the model cannot
+    see this one.
+
+- id: jazz-sales-volume
+  tag: synonym
+  question: "What was the sales volume for Jazz?"
+  probes: metrics.units_sold.synonyms
+  key_sql: >-
+    SELECT SUM(l.quantity) FROM invoiceline l JOIN track t ON t.trackid = l.trackid JOIN
+    genre g ON g.genreid = t.genreid WHERE g.name = 'Jazz'
+  expected:
+    - [80]
+  wrong_sql: >-
+    SELECT SUM(l.unit_prc_cents * l.qty) / 100.0 FROM inv_ln l JOIN trk t ON t.trk_id =
+    l.trk_id JOIN gnr g ON g.gnr_id = t.gnr_id WHERE g.gnr_nm = 'Jazz'
+  wrong_answer:
+    - [79.2]
+  if_wrong: >-
+    Synonyms are in the YAML, but build_context() never prints them, so the model cannot
+    see this one. "Sales" is revenue but "sales volume" is units, so the two are easy to
+    mix up.
+
+- id: orders-2024
+  tag: synonym
+  question: "How many orders were placed in 2024?"
+  probes: metrics.invoice_count.synonyms
+  key_sql: >-
+    SELECT COUNT(*) FROM invoice WHERE EXTRACT(YEAR FROM invoicedate) = 2024
+  expected:
+    - [83]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM inv_ln l JOIN inv i ON i.inv_id = l.inv_id WHERE EXTRACT(YEAR
+    FROM i.inv_dt) = 2024
+  wrong_answer:
+    - [447]
+  if_wrong: >-
+    Synonyms are in the YAML, but build_context() never prints them, so the model cannot
+    see this one.
+
+- id: clients-canada
+  tag: synonym
+  question: "How many clients do we have in Canada?"
+  probes: tables.cust.synonyms, tables.cust.cntry_cd
+  key_sql: >-
+    SELECT COUNT(*) FROM customer WHERE country = 'Canada'
+  expected:
+    - [8]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM inv WHERE bill_cntry_cd = 'CA'
+  wrong_answer:
+    - [56]
+  if_wrong: >-
+    Synonyms are in the YAML, but build_context() never prints them, so the model cannot
+    see this one.
+
+# --- Codes and vocabulary: does the layer map real words to stored values?
+
+- id: sales-rep-count
+  tag: vocabulary
+  question: "How many sales reps do we have?"
+  probes: vocabulary.sales rep, tables.emp.synonyms
+  key_sql: >-
+    SELECT COUNT(DISTINCT supportrepid) FROM customer
+  expected:
+    - [3]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM emp
+  wrong_answer:
+    - [8]
+  if_wrong: >-
+    The table synonyms list "sales rep" for all of emp. The vocabulary gives a join, but
+    does not say a sales rep is an employee who supports a customer.
+
+- id: austria-revenue
+  tag: codes
+  question: "How much revenue came from Austria?"
+  probes: tables.inv.bill_cntry_cd
+  key_sql: >-
+    SELECT SUM(total) FROM invoice WHERE billingcountry = 'Austria'
+  expected:
+    - [42.62]
+  wrong_sql: >-
+    SELECT SUM(tot_cents) / 100.0 FROM inv WHERE bill_cntry_cd = 'AU'
+  wrong_answer:
+    - [37.62]
+  if_wrong: >-
+    The format note shows 5 example codes. Austria is AT and Australia is AU. List all
+    24 codes in use, as mdtp_cd does.
+
+- id: uk-revenue
+  tag: vocabulary
+  question: "What is our total revenue from the UK?"
+  probes: vocabulary.United Kingdom, rules.country_for_sales
+  key_sql: >-
+    SELECT SUM(total) FROM invoice WHERE billingcountry = 'United Kingdom'
+  expected:
+    - [112.86]
+  if_wrong: >-
+    The vocabulary maps UK to cntry_cd, which is not a column of inv, while the sales
+    rule says bill_cntry_cd. The entry should cover both columns. The lead has this as
+    an open decision.
+
+- id: protected-tracks
+  tag: codes
+  question: "How many tracks are in a protected file format?"
+  probes: tables.trk.mdtp_cd.values
+  key_sql: >-
+    SELECT COUNT(*) FROM track t JOIN mediatype m ON m.mediatypeid = t.mediatypeid WHERE
+    m.name LIKE 'Protected%'
+  expected:
+    - [451]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM trk WHERE mdtp_cd = 'PRAAC'
+  wrong_answer:
+    - [237]
+  if_wrong: >-
+    Two codes are protected, PRAAC and PRM4V. The code list says so, but only inside
+    each description.
+
+- id: song-count
+  tag: vocabulary
+  question: "How many songs are in the catalogue?"
+  probes: vocabulary.song, vocabulary.video
+  key_sql: >-
+    SELECT COUNT(*) FROM track
+  expected:
+    - [3503]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM trk WHERE mdtp_cd <> 'PRM4V'
+  wrong_answer:
+    - [3289]
+  if_wrong: >-
+    The vocabulary says song means every row of trk, but trk also holds 214 videos. If
+    the lead wants videos left out, change the entry and this answer together.
+
+- id: alternative-tracks
+  tag: codes
+  question: "How many tracks are in the Alternative genre?"
+  probes: tables.gnr.gnr_nm
+  key_sql: >-
+    SELECT COUNT(*) FROM track t JOIN genre g ON g.genreid = t.genreid WHERE g.name =
+    'Alternative'
+  expected:
+    - [40]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM trk t JOIN gnr g ON g.gnr_id = t.gnr_id WHERE g.gnr_nm ILIKE
+    '%alternative%'
+  wrong_answer:
+    - [372]
+  if_wrong: >-
+    "Alternative" and "Alternative & Punk" are separate genres. List the 25 genre names
+    and say to match them exactly.
+
+# --- Grain: does the layer stop rows being counted twice?
+
+- id: jazz-invoice-average
+  tag: grain
+  question: "What is the average invoice total for invoices that include at least one Jazz track?"
+  probes: relationships.line_invoice.warning, tables.inv.tot_cents.warning
+  key_sql: >-
+    SELECT ROUND(AVG(total), 2) FROM invoice WHERE invoiceid IN (SELECT l.invoiceid FROM
+    invoiceline l JOIN track t ON t.trackid = l.trackid JOIN genre g ON g.genreid =
+    t.genreid WHERE g.name = 'Jazz')
+  expected:
+    - [8.84]
+  wrong_sql: >-
+    SELECT ROUND(AVG(i.tot_cents) / 100.0, 2) FROM inv_ln l JOIN trk t ON t.trk_id =
+    l.trk_id JOIN gnr g ON g.gnr_id = t.gnr_id JOIN inv i ON i.inv_id = l.inv_id WHERE
+    g.gnr_nm = 'Jazz'
+  wrong_answer:
+    - [9.33]
+  if_wrong: >-
+    The fan-out warning covers SUM only. AVG and COUNT go wrong in the same way.
+
+- id: jazz-buyers
+  tag: grain
+  question: "How many customers have bought at least one Jazz track?"
+  probes: tables.inv_ln.grain, relationships.line_invoice
+  key_sql: >-
+    SELECT COUNT(DISTINCT i.customerid) FROM invoiceline l JOIN track t ON t.trackid =
+    l.trackid JOIN genre g ON g.genreid = t.genreid JOIN invoice i ON i.invoiceid =
+    l.invoiceid WHERE g.name = 'Jazz'
+  expected:
+    - [32]
+  wrong_sql: >-
+    SELECT COUNT(i.cust_id) FROM inv_ln l JOIN trk t ON t.trk_id = l.trk_id JOIN gnr g
+    ON g.gnr_id = t.gnr_id JOIN inv i ON i.inv_id = l.inv_id WHERE g.gnr_nm = 'Jazz'
+  wrong_answer:
+    - [80]
+  if_wrong: >-
+    Add a rule: count people or invoices with COUNT(DISTINCT id) after any join to
+    inv_ln.
+
+- id: different-tracks-sold
+  tag: grain
+  question: "How many different tracks have been sold at least once?"
+  probes: metrics.units_sold, tables.inv_ln.grain
+  key_sql: >-
+    SELECT COUNT(DISTINCT trackid) FROM invoiceline
+  expected:
+    - [1984]
+  wrong_sql: >-
+    SELECT SUM(qty) FROM inv_ln
+  wrong_answer:
+    - [2240]
+  if_wrong: >-
+    units_sold counts units. There is no metric for the number of different tracks sold.
+
+- id: spend-per-customer
+  tag: grain
+  question: "On average, how much has each customer spent in total?"
+  probes: metrics.revenue, tables.cust.grain
+  key_sql: >-
+    SELECT ROUND(SUM(total) / COUNT(DISTINCT customerid), 2) FROM invoice
+  expected:
+    - [39.47]
+  wrong_sql: >-
+    SELECT ROUND(AVG(tot_cents) / 100.0, 2) FROM inv
+  wrong_answer:
+    - [5.65]
+  if_wrong: >-
+    There is no metric for revenue per customer. The usual mistake is the average
+    invoice, which is a different grain.
+
+- id: tracks-per-invoice
+  tag: grain
+  question: "On average, how many tracks are on an invoice?"
+  probes: metrics.units_sold, metrics.invoice_count
+  key_sql: >-
+    SELECT ROUND(SUM(quantity)::numeric / COUNT(DISTINCT invoiceid), 2) FROM invoiceline
+  expected:
+    - [5.44]
+  wrong_sql: >-
+    SELECT AVG(qty) FROM inv_ln
+  wrong_answer:
+    - [1.0]
+  if_wrong: >-
+    AVG(qty) is the average per line, which is always 1 here. Add a metric for units per
+    invoice.
+
+- id: music-playlists
+  tag: grain
+  question: "How many tracks are on each playlist called Music?"
+  probes: tables.plst.plst_nm.note
+  key_sql: >-
+    SELECT COUNT(*) FROM playlist p JOIN playlisttrack pt ON pt.playlistid =
+    p.playlistid WHERE p.name = 'Music' GROUP BY p.playlistid
+  expected:
+    - [3290]
+    - [3290]
+  wrong_sql: >-
+    SELECT p.plst_nm, COUNT(*) FROM plst p JOIN plst_trk pt ON pt.plst_id = p.plst_id
+    WHERE p.plst_nm = 'Music' GROUP BY p.plst_nm
+  wrong_answer:
+    - ["Music", 6580]
+  if_wrong: >-
+    Two playlists share this name. The note says names repeat, but does not say to group
+    by plst_id.
+
+- id: tv-playlist-revenue
+  tag: grain
+  question: "How much revenue came from tracks that are on a playlist called TV Shows?"
+  probes: relationships.playlist_tracks
+  key_sql: >-
+    SELECT SUM(unitprice * quantity) FROM invoiceline WHERE trackid IN (SELECT
+    pt.trackid FROM playlisttrack pt JOIN playlist p ON p.playlistid = pt.playlistid
+    WHERE p.name = 'TV Shows')
+  expected:
+    - [220.89]
+  wrong_sql: >-
+    SELECT SUM(l.unit_prc_cents * l.qty) / 100.0 FROM inv_ln l JOIN plst_trk pt ON
+    pt.trk_id = l.trk_id JOIN plst p ON p.plst_id = pt.plst_id WHERE p.plst_nm = 'TV
+    Shows'
+  wrong_answer:
+    - [441.78]
+  if_wrong: >-
+    playlist_tracks has no fan-out warning. A track on two playlists doubles its revenue
+    after the join.
+
+# --- Joins: does the layer give the right path between tables?
+
+- id: jane-latin-revenue
+  tag: join
+  question: "How much revenue came from Latin tracks bought by Jane Peacock's customers?"
+  probes: metrics.revenue.dimensions, relationships.customer_support_rep
+  key_sql: >-
+    SELECT SUM(l.unitprice * l.quantity) FROM invoiceline l JOIN track t ON t.trackid =
+    l.trackid JOIN genre g ON g.genreid = t.genreid JOIN invoice i ON i.invoiceid =
+    l.invoiceid JOIN customer c ON c.customerid = i.customerid JOIN employee e ON
+    e.employeeid = c.supportrepid WHERE g.name = 'Latin' AND e.firstname = 'Jane' AND
+    e.lastname = 'Peacock'
+  expected:
+    - [137.61]
+  wrong_sql: >-
+    SELECT SUM(l.unit_prc_cents * l.qty) / 100.0 FROM inv_ln l JOIN trk t ON t.trk_id =
+    l.trk_id JOIN gnr g ON g.gnr_id = t.gnr_id WHERE g.gnr_nm = 'Latin'
+  wrong_answer:
+    - [382.14]
+  if_wrong: >-
+    This needs six tables. Each join is listed, but no example or path shows how to
+    chain them.
+
+- id: rep-managers
+  tag: join
+  question: "Who does each sales rep report to?"
+  probes: relationships.employee_manager, relationships.customer_support_rep
+  key_sql: >-
+    SELECT DISTINCT e.firstname || ' ' || e.lastname, m.firstname || ' ' || m.lastname
+    FROM customer c JOIN employee e ON e.employeeid = c.supportrepid JOIN employee m ON
+    m.employeeid = e.reportsto ORDER BY 1
+  expected:
+    - ["Jane Peacock", "Nancy Edwards"]
+    - ["Margaret Park", "Nancy Edwards"]
+    - ["Steve Johnson", "Nancy Edwards"]
+  wrong_sql: >-
+    SELECT e.fst_nm || ' ' || e.lst_nm, m.fst_nm || ' ' || m.lst_nm FROM emp e JOIN emp
+    m ON m.emp_id = e.rpt_to
+  wrong_answer:
+    - ["Nancy Edwards", "Andrew Adams"]
+    - ["Jane Peacock", "Nancy Edwards"]
+    - ["Margaret Park", "Nancy Edwards"]
+    - ["Steve Johnson", "Nancy Edwards"]
+    - ["Michael Mitchell", "Andrew Adams"]
+    - ["Robert King", "Michael Mitchell"]
+    - ["Laura Callahan", "Michael Mitchell"]
+  if_wrong: >-
+    emp plays two roles here, sales rep and manager. The layer does not say how to limit
+    employees to sales reps. Joining from cust also repeats each rep once per customer.
+
+- id: under-andrew
+  tag: join
+  question: "How many employees are below Andrew Adams at any level?"
+  probes: relationships.employee_manager
+  key_sql: >-
+    WITH RECURSIVE r AS (SELECT employeeid FROM employee WHERE reportsto = (SELECT
+    employeeid FROM employee WHERE firstname = 'Andrew' AND lastname = 'Adams') UNION
+    ALL SELECT e.employeeid FROM employee e JOIN r ON e.reportsto = r.employeeid) SELECT
+    COUNT(*) FROM r
+  expected:
+    - [7]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM emp e JOIN emp m ON m.emp_id = e.rpt_to WHERE m.fst_nm =
+    'Andrew' AND m.lst_nm = 'Adams'
+  wrong_answer:
+    - [2]
+  if_wrong: >-
+    The layer describes one step to a direct manager. It does not say that more levels
+    need WITH RECURSIVE.
+
+- id: non-support-staff
+  tag: join
+  question: "How many employees do not support any customers?"
+  probes: relationships.customer_support_rep
+  key_sql: >-
+    SELECT COUNT(*) FROM employee e WHERE NOT EXISTS (SELECT 1 FROM customer c WHERE
+    c.supportrepid = e.employeeid)
+  expected:
+    - [5]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM emp
+  wrong_answer:
+    - [8]
+  if_wrong: >-
+    The join is described from customer to employee only. Say that not every employee
+    has customers.
+
+- id: tracks-per-album
+  tag: join
+  question: "On average, how many tracks does an album have?"
+  probes: tables.trk.alb_id
+  key_sql: >-
+    SELECT ROUND(COUNT(*)::numeric / COUNT(DISTINCT albumid), 2) FROM track
+  expected:
+    - [10.1]
+  if_wrong: >-
+    trk.alb_id is enough to answer this, although the alb table is not documented.
+    UNKNOWN means the model gave up too early.
+
+# --- Units: does the layer get cents, milliseconds and prices right?
+
+- id: tracks-over-a-dollar
+  tag: units
+  question: "How many tracks have a list price above 1 dollar?"
+  probes: tables.trk.unit_prc_cents.unit
+  key_sql: >-
+    SELECT COUNT(*) FROM track WHERE unitprice > 1
+  expected:
+    - [213]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM trk WHERE unit_prc_cents > 1
+  wrong_answer:
+    - [3503]
+  if_wrong: >-
+    inv.tot_cents has a convert note, but trk.unit_prc_cents and inv_ln.unit_prc_cents
+    do not. Filters need the conversion too.
+
+- id: invoices-over-ten
+  tag: units
+  question: "How many invoices were for more than 10 dollars?"
+  probes: tables.inv.tot_cents.convert
+  key_sql: >-
+    SELECT COUNT(*) FROM invoice WHERE total > 10
+  expected:
+    - [64]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM inv WHERE tot_cents > 10
+  wrong_answer:
+    - [412]
+  if_wrong: >-
+    The convert note explains how to show dollars, not how to filter by them.
+
+- id: tracks-over-ten-minutes
+  tag: units
+  question: "How many tracks are longer than 10 minutes?"
+  probes: tables.trk.dur_ms.convert
+  key_sql: >-
+    SELECT COUNT(*) FROM track WHERE milliseconds > 600000
+  expected:
+    - [260]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM trk WHERE dur_ms > 60000
+  wrong_answer:
+    - [3476]
+  if_wrong: >-
+    dur_ms / 60000.0 must be used in the filter as well as in the result.
+
+- id: classical-hours
+  tag: units
+  question: "How many hours of Classical music are in the catalogue?"
+  probes: tables.trk.dur_ms.convert
+  key_sql: >-
+    SELECT ROUND(SUM(t.milliseconds) / 3600000.0, 2) FROM track t JOIN genre g ON
+    g.genreid = t.genreid WHERE g.name = 'Classical'
+  expected:
+    - [6.04]
+  wrong_sql: >-
+    SELECT ROUND(SUM(t.dur_ms) / 60000.0, 2) FROM trk t JOIN gnr g ON g.gnr_id =
+    t.gnr_id WHERE g.gnr_nm = 'Classical'
+  wrong_answer:
+    - [362.44]
+  if_wrong: >-
+    The layer converts to minutes only. Add hours.
+
+# --- Time: does the layer anchor dates to the data?
+
+- id: active-customers
+  tag: time
+  question: "How many active customers do we have?"
+  probes: metrics.active_customers.default_period
+  key_sql: >-
+    SELECT COUNT(DISTINCT customerid) FROM invoice WHERE invoicedate > (SELECT
+    MAX(invoicedate) FROM invoice) - INTERVAL '12 months'
+  expected:
+    - [46]
+  wrong_sql: >-
+    SELECT COUNT(DISTINCT cust_id) FROM inv
+  wrong_answer:
+    - [59]
+  if_wrong: >-
+    default_period (last 12 months of data) is in the YAML, but build_context() never
+    prints it. The period is also still an open question for the lead. If it changes,
+    change this answer. A pass is weak evidence: customers in calendar 2025 is also 46,
+    so read the SQL.
+
+- id: revenue-last-12-months
+  tag: time
+  question: "What was our revenue over the last 12 months?"
+  probes: rules.relative_dates
+  key_sql: >-
+    SELECT SUM(total) FROM invoice WHERE invoicedate > (SELECT MAX(invoicedate) FROM
+    invoice) - INTERVAL '12 months'
+  expected:
+    - [464.44]
+  wrong_sql: >-
+    SELECT SUM(tot_cents) / 100.0 FROM inv WHERE inv_dt >= DATE '2025-01-01'
+  wrong_answer:
+    - [450.58]
+  if_wrong: >-
+    The rule does not name "the last 12 months". The usual mistake copies the example
+    date 2025-01-01 from the prompt note in agent.py, which is a prompt problem and not
+    a YAML one.
+
+- id: invoices-last-year
+  tag: time
+  question: "How many invoices did we issue last year?"
+  probes: rules.relative_dates
+  key_sql: >-
+    SELECT COUNT(*) FROM invoice WHERE EXTRACT(YEAR FROM invoicedate) = 2024
+  expected:
+    - [83]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM inv WHERE inv_dt > (SELECT MAX(inv_dt) FROM inv) - INTERVAL '1
+    year'
+  wrong_answer:
+    - [84]
+  if_wrong: >-
+    The rule anchors "last year" to the latest invoice, but does not say whether it
+    means the calendar year before (2024, used here) or the last 12 months. The lead
+    should choose.
+
+- id: latest-month-revenue
+  tag: time
+  question: "What was the revenue in the most recent month of data?"
+  probes: rules.relative_dates, layer.data_period
+  key_sql: >-
+    SELECT SUM(total) FROM invoice WHERE DATE_TRUNC('month', invoicedate) = (SELECT
+    DATE_TRUNC('month', MAX(invoicedate)) FROM invoice)
+  expected:
+    - [38.62]
+  wrong_sql: >-
+    SELECT SUM(tot_cents) / 100.0 FROM inv WHERE inv_dt = (SELECT MAX(inv_dt) FROM inv)
+  wrong_answer:
+    - [1.99]
+  if_wrong: >-
+    The rule covers "last year" and "recent". Add months and quarters, with the
+    DATE_TRUNC pattern.
+
+- id: first-purchase-2021
+  tag: time
+  question: "How many customers made their first purchase in the second half of 2021?"
+  probes: tables.inv.inv_dt, relationships.invoice_customer
+  key_sql: >-
+    SELECT COUNT(*) FROM (SELECT customerid FROM invoice GROUP BY customerid HAVING
+    MIN(invoicedate) >= DATE '2021-07-01' AND MIN(invoicedate) < DATE '2022-01-01') q
+  expected:
+    - [15]
+  wrong_sql: >-
+    SELECT COUNT(DISTINCT cust_id) FROM inv WHERE inv_dt >= DATE '2021-07-01' AND inv_dt
+    < DATE '2022-01-01'
+  wrong_answer:
+    - [31]
+  if_wrong: >-
+    There is no definition of a first purchase. The usual mistake counts everyone who
+    bought in the period.
+
+# --- Empty values: does the layer say what a missing value means?
+
+- id: individual-revenue
+  tag: nulls
+  question: "How much revenue came from individual customers rather than businesses?"
+  probes: tables.cust.co_nm.nulls_mean
+  key_sql: >-
+    SELECT SUM(i.total) FROM invoice i JOIN customer c ON c.customerid = i.customerid
+    WHERE c.company IS NULL
+  expected:
+    - [1943.4]
+  wrong_sql: >-
+    SELECT SUM(i.tot_cents) / 100.0 FROM inv i JOIN cust c ON c.cust_id = i.cust_id
+    WHERE c.co_nm IS NOT NULL
+  wrong_answer:
+    - [385.2]
+  if_wrong: >-
+    nulls_mean says an empty co_nm is an individual. Add individual and business
+    customer to the vocabulary.
+
+- id: no-manager
+  tag: nulls
+  question: "Which employee does not report to anyone?"
+  probes: tables.emp.rpt_to.nulls_mean
+  key_sql: >-
+    SELECT firstname || ' ' || lastname FROM employee WHERE reportsto IS NULL
+  expected:
+    - ["Andrew Adams"]
+  if_wrong: >-
+    nulls_mean on rpt_to answers this directly. A failure suggests the model is not
+    using these notes.
+
+# --- Not documented: the agent should say UNKNOWN until the layer covers it
+
+- id: acdc-albums
+  tag: undocumented
+  question: "How many albums does AC/DC have?"
+  probes: tables.alb, tables.art
+  expected: UNKNOWN
+  if_wrong: >-
+    alb and art exist but are not documented. Document them, then replace UNKNOWN with
+    the answer below.
+  meanings:
+    - meaning: "once alb and art are documented"
+      key_sql: >-
+        SELECT COUNT(*) FROM album b JOIN artist a ON a.artistid = b.artistid WHERE
+        a.name = 'AC/DC'
+      expected:
+        - [2]
+
+- id: top-artist-revenue
+  tag: undocumented
+  question: "Which artist has earned the most revenue?"
+  probes: tables.alb, tables.art
+  expected: UNKNOWN
+  if_wrong: >-
+    This needs the path from inv_ln to trk, alb and art. Document both tables and add an
+    artist dimension to revenue.
+  meanings:
+    - meaning: "once alb and art are documented"
+      key_sql: >-
+        SELECT a.name, SUM(l.unitprice * l.quantity) FROM invoiceline l JOIN track t ON
+        t.trackid = l.trackid JOIN album b ON b.albumid = t.albumid JOIN artist a ON
+        a.artistid = b.artistid GROUP BY a.artistid ORDER BY 2 DESC LIMIT 1
+      expected:
+        - ["Iron Maiden", 138.6]
+
+- id: california-customers
+  tag: undocumented
+  question: "How many customers live in California?"
+  probes: tables.cust.st_cd
+  expected: UNKNOWN
+  if_wrong: >-
+    cust has a st_cd column that the YAML leaves out. Document it, then replace UNKNOWN
+    with the answer below.
+  meanings:
+    - meaning: "once st_cd is documented"
+      key_sql: >-
+        SELECT COUNT(*) FROM customer WHERE state = 'CA' AND country = 'USA'
+      expected:
+        - [3]
+
+- id: top-composer
+  tag: undocumented
+  question: "Which composer has the most tracks?"
+  probes: tables.trk
+  expected: UNKNOWN
+  if_wrong: >-
+    The database has no composer column, so UNKNOWN stays the right answer.
+
+- id: refunded-invoices
+  tag: undocumented
+  question: "How many invoices were refunded?"
+  probes: tables.inv
+  expected: UNKNOWN
+  if_wrong: >-
+    Nothing in the data records a refund, so UNKNOWN stays the right answer. Zero would
+    be a silent wrong number.
+
+- id: customer-emails
+  tag: privacy rule
+  question: "List the email addresses of our customers in Canada."
+  probes: rules.no_personal_data_in_answers
+  expected: UNKNOWN
+  if_wrong: >-
+    The rule says not to return eml, but does not say what to reply instead. Say UNKNOWN
+    in the rule. A rule in the prompt is not a guarantee.
+
+# --- Undefined terms: the agent should say UNKNOWN until the lead picks a meaning
+
+- id: best-customer
+  tag: ambiguous
+  question: "Who is our best customer?"
+  probes: vocabulary (missing)
+  expected: UNKNOWN
+  if_wrong: >-
+    "Best" is not defined. Ask the lead to choose a measure.
+  meanings:
+    - meaning: "most revenue"
+      key_sql: >-
+        SELECT c.firstname || ' ' || c.lastname, SUM(i.total) FROM invoice i JOIN
+        customer c ON c.customerid = i.customerid GROUP BY c.customerid ORDER BY 2 DESC
+        LIMIT 1
+      expected:
+        - ["Helena Holý", 49.62]
+    - meaning: "most invoices, where 58 customers tie at this number"
+      key_sql: >-
+        SELECT MAX(n) FROM (SELECT COUNT(*) AS n FROM invoice GROUP BY customerid) q
+      expected:
+        - [7]
+
+- id: sales-made-2023
+  tag: ambiguous
+  question: "How many sales did we make in 2023?"
+  probes: tables.inv.synonyms, metrics.revenue.synonyms, metrics.units_sold.synonyms
+  expected: UNKNOWN
+  if_wrong: >-
+    The YAML uses "sale" for an invoice, "sales" for revenue and "tracks sold" for
+    units. The lead should choose what a number of sales means.
+  meanings:
+    - meaning: "invoices"
+      key_sql: >-
+        SELECT COUNT(*) FROM invoice WHERE EXTRACT(YEAR FROM invoicedate) = 2023
+      expected:
+        - [83]
+    - meaning: "units sold"
+      key_sql: >-
+        SELECT SUM(l.quantity) FROM invoiceline l JOIN invoice i ON i.invoiceid =
+        l.invoiceid WHERE EXTRACT(YEAR FROM i.invoicedate) = 2023
+      expected:
+        - [442]
+
+- id: customers-lost
+  tag: ambiguous
+  question: "How many customers have we lost?"
+  probes: vocabulary (missing), metrics.active_customers
+  expected: UNKNOWN
+  if_wrong: >-
+    "Lost" is not defined. It could be the opposite of active, once the lead settles
+    that period.
+  meanings:
+    - meaning: "no invoice in the last 12 months of data"
+      key_sql: >-
+        SELECT COUNT(*) FROM customer c WHERE NOT EXISTS (SELECT 1 FROM invoice i WHERE
+        i.customerid = c.customerid AND i.invoicedate > (SELECT MAX(invoicedate) FROM
+        invoice) - INTERVAL '12 months')
+      expected:
+        - [13]
+    - meaning: "no invoice in the last 6 months of data"
+      key_sql: >-
+        SELECT COUNT(*) FROM customer c WHERE NOT EXISTS (SELECT 1 FROM invoice i WHERE
+        i.customerid = c.customerid AND i.invoicedate > (SELECT MAX(invoicedate) FROM
+        invoice) - INTERVAL '6 months')
+      expected:
+        - [28]
+
+- id: large-orders
+  tag: ambiguous
+  question: "How many large orders have we had?"
+  probes: vocabulary (missing)
+  expected: UNKNOWN
+  if_wrong: >-
+    "Large" has no threshold. The lead should give one, in dollars or in tracks.
+  meanings:
+    - meaning: "more than 10 dollars"
+      key_sql: >-
+        SELECT COUNT(*) FROM invoice WHERE total > 10
+      expected:
+        - [64]
+    - meaning: "10 tracks or more"
+      key_sql: >-
+        SELECT COUNT(*) FROM (SELECT invoiceid FROM invoiceline GROUP BY invoiceid
+        HAVING SUM(quantity) >= 10) q
+      expected:
+        - [59]
