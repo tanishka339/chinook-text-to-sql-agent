@@ -28,7 +28,9 @@ class OllamaBackend:
             },
             timeout=600,
         )
-        reply.raise_for_status()
+        if not reply.ok:    # Ollama puts the real reason in the reply, e.g. not enough memory
+            raise requests.HTTPError(f"Ollama error {reply.status_code}: {reply.text[:500]}",
+                                     response=reply)
         return reply.json()["message"]["content"]
 
 
