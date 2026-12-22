@@ -8,6 +8,7 @@ from llm_backend import get_backend
 from semantic_layer import load_layer, keep_verified, build_context
 
 YAML_PATH = "semantic/semantic_layer_postgres.yaml"
+SKILL_PATH = "skills/chinook-sql/SKILL.md"
 ROW_LIMIT = 50
 
 SYSTEM_TEMPLATE = """You are a careful SQL assistant for a PostgreSQL database.
@@ -28,6 +29,24 @@ POSTGRES NOTES (written by us, not from the YAML)
 
 FORBIDDEN = re.compile(
     r"\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|call)\b", re.I)
+
+
+def load_skill(path=SKILL_PATH):
+    """Return the instructions in a SKILL.md, without the YAML block at the top.
+    Ollama does not know about skills, so we add this text to the prompt ourselves."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    _, _front_matter, body = text.split("---\n", 2)
+    return body.strip()
+
+
+def build_system(allowed=("verified",), use_skill=False):
+    """Build the system prompt: rules + semantic layer, plus the skill if asked for."""
+    layer = load_layer(YAML_PATH)
+    system = SYSTEM_TEMPLATE.format(context=build_context(keep_verified(layer, allowed)))
+    if use_skill:
+        system += "\nHOW TO WORK\n" + load_skill() + "\n"
+    return system
 
 
 def extract_sql(text):
@@ -93,8 +112,7 @@ if __name__ == "__main__":
     if dev:
         print("WARNING: draft entries included. Development only, not reviewed.")
     allowed = ("verified", "draft") if dev else ("verified",)
-    layer = load_layer(YAML_PATH)
-    system = SYSTEM_TEMPLATE.format(context=build_context(keep_verified(layer, allowed)))
+    system = build_system(allowed, use_skill="--skill" in sys.argv)
     backend = get_backend("ollama")
     while True:
         q = input("\nQuestion (blank to quit): ").strip()

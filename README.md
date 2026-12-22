@@ -14,13 +14,15 @@ validate (single SELECT) -> run as read-only role (10 s timeout, 50-row cap) -> 
 - `llm_backend.py`: swappable model backend (currently Ollama, qwen2.5-coder:3b, temperature 0).
 - `agent.py`: system prompt, SQL extraction, validator, read-only execution.
 - `smoke_tests.py`: my own development tests (not the gold set). Compares results against the original Chinook.
+- `skills/chinook-sql/SKILL.md`: instructions for writing Chinook SQL. Ollama does not load skills, so `agent.py --skill` adds the text to the prompt.
+- `eval/`: automated evaluation with pytest. `questions.yaml` holds the development questions and saved answers, `held_out.yaml` holds our own held-out questions.
 - `scripts/make_cryptic_chinook.py`: builds the cryptic SQLite from the original.
 - `scripts/load_to_postgres.py`: loads a SQLite file into Postgres.
 
 ## Setup
 
 1. Install Python 3.11, PostgreSQL, and Ollama. Run `ollama pull qwen2.5-coder:3b`.
-2. `pip install psycopg2-binary pyyaml requests`
+2. `pip install psycopg2-binary pyyaml requests pytest`
 3. Put the original `Chinook.Sqlite` in `data/` (not included in this repo).
 4. Build and load (set `PGPASSWORD` to your Postgres admin password first):
 
@@ -47,11 +49,25 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO agent_ro;
 
 ```
 python agent.py --include-draft
+python agent.py --include-draft --skill
 python smoke_tests.py
 ```
+
+## Evaluate
+
+`agent_ro` needs the GRANTs in both databases, because the saved answers are checked against `chinook_original`.
+
+```
+pytest -k answer_key                  check the saved answers, no model needed
+pytest --label baseline               run the development questions
+pytest --skill --label with-skill     same questions, with the skill in the prompt
+pytest --held-out                     held-out questions, only after tuning
+```
+
+Each run saves the SQL, whether it compiled, the timings and the result of every question to a JSON file in `eval/results/`, and adds one line to `eval/results/history.csv`. Change one thing between runs. Only compare the scores of two runs that have the same `questions_version`; `yaml_version` and `skill_version` show what else changed.
 
 ## Status
 
 - Smoke tests: 4 of 5 pass. The failure is a loud join error, not a silent wrong number.
 - All semantic layer tables, columns and joins are still `draft`, so verified-only mode gives the model no schema.
-- Known gaps: crude validator, no retry loop, no gold-set evaluation yet.
+- Known gaps: crude validator, no retry loop, gold set not run yet.
