@@ -16,6 +16,7 @@ validate (single SELECT) -> run as read-only role (10 s timeout, 50-row cap) -> 
 - `smoke_tests.py`: my own development tests (not the gold set). Compares results against the original Chinook.
 - `skills/chinook-sql/SKILL.md`: instructions for writing Chinook SQL. Ollama does not load skills, so `agent.py --skill` adds the text to the prompt.
 - `eval/`: automated evaluation with pytest. `questions.yaml` holds the development questions and saved answers, `held_out.yaml` holds our own held-out questions.
+- `agent_trace.py`: records what the agent did for each question, and shows it.
 - `scripts/make_cryptic_chinook.py`: builds the cryptic SQLite from the original.
 - `scripts/load_to_postgres.py`: loads a SQLite file into Postgres.
 
@@ -52,6 +53,22 @@ python agent.py --include-draft
 python agent.py --include-draft --skill
 python smoke_tests.py
 ```
+
+### See what the agent did
+
+Every question to `agent.py`, and every question in the evaluation, is saved as a trace: the model and prompt used, the model's full reply, the SQL, the validator's decision, the database result or error, and the time each step took.
+
+```
+python agent_trace.py                 list the latest 20 traces
+python agent_trace.py --failed        only the ones that did not give an answer
+python agent_trace.py last            show the latest one, step by step
+python agent_trace.py a1b2c3          show one, using its id from the list
+python agent_trace.py last --prompt   also print the full prompt the model saw
+```
+
+`ANSWERED` means the SQL ran, not that the answer is right. Only the evaluation checks answers, and shows `PASS` or `WRONG RESULT`. In the evaluation's JSON files, `trace` is the id of the matching trace.
+
+Traces are files in `traces/`, which git ignores. They include questions and the first 5 result rows, so treat them like the data itself. The database passwords and Gemini key are replaced with `[hidden]`. Nothing deletes old traces, so delete the folder when you want to. `python agent.py --no-trace` turns them off.
 
 ### Optional: Gemini
 

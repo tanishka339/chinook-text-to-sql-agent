@@ -27,6 +27,7 @@ import requests
 import yaml
 
 from agent import SKILL_PATH, YAML_PATH, build_system, extract_sql, validate
+from agent_trace import SAMPLE_ROWS, Trace
 from compare import is_correct
 from llm_backend import get_backend
 from smoke_tests import connect, query
@@ -126,16 +127,19 @@ def run(request):
     print(f"\n{summary['passed']} of {summary['total']} passed. Details: {path}")
 
 
-def answer(case, backend, system):
+def answer(case, backend, system, t):
     """Ask one question and return a record of what happened."""
     rec = {"id": case["id"], "tag": case["tag"], "question": case["question"],
            "expected": case.get("expected", case.get("expected_any")),
            "outcome": None, "compiles": None, "generate_s": None, "query_s": None,
-           "sql": None, "rows": None, "error": None}
+           "sql": None, "rows": None, "error": None, "trace": t.id}
 
     start = time.perf_counter()
     try:
-        rec["sql"] = extract_sql(backend.generate(system, case["question"]))
+        with t.step("model") as step:
+            raw = backend.generate(system, case["question"])
+            step.update(backend.stats, reply=raw)
+        rec["sql"] = extract_sql(raw)
     except requests.RequestException as e:
         rec.update(outcome="MODEL ERROR", error=str(e))
     waited = getattr(backend, "waited", 0)      # do not count rate-limit pauses as model time
@@ -146,14 +150,18 @@ def answer(case, backend, system):
     if rec["sql"].upper().rstrip(";.").strip() == "UNKNOWN":
         rec["outcome"] = "PASS" if case.get("expected") == "UNKNOWN" else "SAID UNKNOWN"
         return rec
-    clean, problem = validate(rec["sql"])
+    with t.step("check") as step:
+        clean, problem = validate(rec["sql"])
+        step.update(sql=rec["sql"], result=problem or "allowed")
     if problem:
         rec.update(outcome="BLOCKED", error=problem)
         return rec
 
     start = time.perf_counter()
     try:
-        rows = query("chinook_cryptic", clean)
+        with t.step("database") as step:
+            rows = query("chinook_cryptic", clean)
+            step.update(rows=len(rows), sample=rows[:SAMPLE_ROWS])
     except psycopg2.OperationalError as e:
         if e.pgcode is None:            # lost the connection: a setup problem, not a wrong answer
             raise
@@ -191,7 +199,10 @@ def test_not_in_examples(case):
 def test_agent(case, run):
     """Ask the model, run its SQL, compare the result with the saved answer."""
     backend, system, records = run
-    rec = answer(case, backend, system)
+    with Trace(case["question"], backend, system, source="eval", case=case["id"]) as t:
+        rec = answer(case, backend, system, t)
+        t.data["expected"] = rec["expected"]
+        t.finish(rec["outcome"])
     records.append(rec)
     if rec["outcome"] != "PASS":
         pytest.fail(f"{rec['outcome']}: {case['question']}\n"

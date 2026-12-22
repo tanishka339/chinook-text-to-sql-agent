@@ -4,6 +4,7 @@ import sys
 
 import psycopg2
 
+from agent_trace import SAMPLE_ROWS, Trace
 from llm_backend import get_backend
 from semantic_layer import load_layer, keep_verified, build_context
 
@@ -86,25 +87,42 @@ def show(cols, rows):
     print(f"({len(rows)} rows, limit {ROW_LIMIT})")
 
 
-def ask(question, backend, system):
-    raw = backend.generate(system, question)
-    print("\nMODEL OUTPUT:\n" + raw)
-    sql = extract_sql(raw)
-    if sql.upper().rstrip(";").strip() == "UNKNOWN":
-        print("\nThe model says it cannot answer this from the semantic layer.")
-        return
-    clean, problem = validate(sql)
-    if problem:
-        print(f"\nBLOCKED ({problem}):\n{sql}")
-        return
-    print("\nSQL:\n" + clean)
-    try:
-        cols, rows = run_query(clean)
-    except psycopg2.Error as e:
-        print("\nDATABASE ERROR:", e.pgerror or e)
-        return
-    print()
-    show(cols, rows)
+def ask(question, backend, system, trace=True):
+    """Answer one question. Every step goes in the trace log (see agent_trace.py)."""
+    with Trace(question, backend, system, enabled=trace) as t:
+        with t.step("model") as step:
+            raw = backend.generate(system, question)
+            step.update(backend.stats, reply=raw)
+        print("\nMODEL OUTPUT:\n" + raw)
+
+        with t.step("check") as step:
+            sql = extract_sql(raw)
+            step["sql"] = sql
+            unknown = sql.upper().rstrip(";").strip() == "UNKNOWN"
+            clean, problem = (None, None) if unknown else validate(sql)
+            step["result"] = "model said UNKNOWN" if unknown else problem or "allowed"
+        if unknown:
+            print("\nThe model says it cannot answer this from the semantic layer.")
+            t.finish("SAID UNKNOWN")
+            return
+        if problem:
+            print(f"\nBLOCKED ({problem}):\n{sql}")
+            t.finish("BLOCKED")
+            return
+        print("\nSQL:\n" + clean)
+
+        try:
+            with t.step("database") as step:
+                cols, rows = run_query(clean)
+                step.update(rows=len(rows), row_limit=ROW_LIMIT, columns=cols,
+                            sample=rows[:SAMPLE_ROWS])
+        except psycopg2.Error as e:
+            print("\nDATABASE ERROR:", e.pgerror or e)
+            t.finish("DATABASE ERROR")
+            return
+        print()
+        show(cols, rows)
+        t.finish("ANSWERED")
 
 
 if __name__ == "__main__":
@@ -118,4 +136,4 @@ if __name__ == "__main__":
         q = input("\nQuestion (blank to quit): ").strip()
         if not q:
             break
-        ask(q, backend, system)
+        ask(q, backend, system, trace="--no-trace" not in sys.argv)

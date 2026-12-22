@@ -1,5 +1,6 @@
 # Databases and data (large, and the original isn't ours to republish)
 data/
+traces/
 *.sqlite
 *.Sqlite
 
