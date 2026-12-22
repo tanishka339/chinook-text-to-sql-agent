@@ -1,4 +1,5 @@
 import os
+import re
 import time
 
 import requests
@@ -42,9 +43,13 @@ class GeminiBackend:
     needs_warmup = False    # and a warm-up call would use up free requests
 
     def __init__(self, model="gemini-3.8-flash", tries=5):
-        self.key = os.environ.get("GEMINI_API_KEY")
+        self.key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not self.key:
             raise RuntimeError("Set the Gemini key first: set GEMINI_API_KEY=...")
+        # Checked here because requests would print a malformed key in its error message.
+        if not re.fullmatch(r"[\w.~+/=-]+", self.key, re.ASCII):
+            raise RuntimeError("GEMINI_API_KEY has a character that cannot be in a key. "
+                               "Set it again without quotes or spaces.")
         self.model = model
         self.tries = tries
         self.waited = 0     # seconds the last call spent waiting for a rate limit

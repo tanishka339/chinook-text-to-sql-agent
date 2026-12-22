@@ -29,7 +29,7 @@ import yaml
 from agent import SKILL_PATH, YAML_PATH, build_system, extract_sql, validate
 from compare import is_correct
 from llm_backend import get_backend
-from smoke_tests import query
+from smoke_tests import connect, query
 
 HERE = Path(__file__).parent
 RESULTS = HERE / "results"
@@ -62,9 +62,16 @@ def git_commit():
 
 
 @pytest.fixture(scope="session", autouse=True)
-def needs_password():
+def database_ready():
+    """Stop the whole run with one message if the databases cannot be reached."""
     if not os.environ.get("AGENT_RO_PASSWORD"):
-        pytest.fail("Set the database password first: set AGENT_RO_PASSWORD=...", pytrace=False)
+        pytest.exit("Set the database password first: set AGENT_RO_PASSWORD=...", returncode=1)
+    for dbname in ("chinook_original", "chinook_cryptic"):
+        try:
+            connect(dbname).close()
+        except ConnectionError as e:
+            pytest.exit(f"{e}\nIf the password is wrong, set AGENT_RO_PASSWORD again, "
+                        "with no quotes and no space at the end.", returncode=1)
 
 
 @pytest.fixture(scope="session")
@@ -148,7 +155,7 @@ def answer(case, backend, system):
     try:
         rows = query("chinook_cryptic", clean)
     except psycopg2.OperationalError as e:
-        if e.pgcode is None:            # no connection: a setup problem, not a wrong answer
+        if e.pgcode is None:            # lost the connection: a setup problem, not a wrong answer
             raise
         rec.update(outcome="DATABASE ERROR", compiles=True, error=str(e).strip())
         return rec
