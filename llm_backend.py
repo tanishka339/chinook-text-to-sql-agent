@@ -71,7 +71,9 @@ class GeminiBackend:
             if reply.ok:
                 return self.read_text(reply.json())
             # 429 = too many requests, 503 = busy. Waiting helps, unless the daily limit is used up.
-            can_retry = reply.status_code in (429, 503) and "PerDay" not in reply.text
+            # Google writes that limit as "PerDay" in one place and "per day" in another.
+            daily = re.search(r"per[\s_-]*day", reply.text, re.IGNORECASE)
+            can_retry = reply.status_code in (429, 503) and not daily
             if not can_retry or attempt == self.tries:
                 raise requests.HTTPError(f"Gemini error {reply.status_code}: {reply.text[:500]}",
                                          response=reply)

@@ -123,7 +123,9 @@ def run(request):
         if is_new:
             writer.writeheader()
         writer.writerow(summary)
-    print(f"\n{summary['passed']} of {summary['total']} passed. Details: {path}")
+    unanswered = sum(r["outcome"] == "MODEL ERROR" for r in records)
+    note = f" {unanswered} got no answer from the model, so run those again." if unanswered else ""
+    print(f"\n{summary['passed']} of {summary['total']} passed.{note} Details: {path}")
 
 
 def answer(case, backend, system):
