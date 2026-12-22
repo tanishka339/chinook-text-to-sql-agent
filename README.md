@@ -11,7 +11,7 @@ validate (single SELECT) -> run as read-only role (10 s timeout, 50-row cap) -> 
 
 - `semantic/semantic_layer_postgres.yaml`: working copy of the semantic layer. Only `status: verified` entries should reach the model. `--include-draft` is a development-only switch.
 - `semantic_layer.py`: loads the YAML, filters by status, resolves join labels, builds the prompt context.
-- `llm_backend.py`: swappable model backend (currently Ollama, qwen2.5-coder:3b, temperature 0).
+- `llm_backend.py`: swappable model backend (Ollama with qwen2.5-coder:3b at temperature 0 by default, or Gemini).
 - `agent.py`: system prompt, SQL extraction, validator, read-only execution.
 - `smoke_tests.py`: my own development tests (not the gold set). Compares results against the original Chinook.
 - `skills/chinook-sql/SKILL.md`: instructions for writing Chinook SQL. Ollama does not load skills, so `agent.py --skill` adds the text to the prompt.
@@ -53,6 +53,10 @@ python agent.py --include-draft --skill
 python smoke_tests.py
 ```
 
+### Optional: Gemini
+
+`python agent.py --include-draft --gemini` uses Google's Gemini API instead of the local model. Create a key in [Google AI Studio](https://aistudio.google.com/apikey) in a project with billing off, then run `set GEMINI_API_KEY=...` (never commit it). The question and the semantic layer text go to Google; query results do not. Google may use free-tier content to improve its products, so use it with Chinook only, never client data.
+
 ## Evaluate
 
 `agent_ro` needs the GRANTs in both databases, because the saved answers are checked against `chinook_original`.
@@ -61,6 +65,8 @@ python smoke_tests.py
 pytest -k answer_key                  check the saved answers, no model needed
 pytest --label baseline               run the development questions
 pytest --skill --label with-skill     same questions, with the skill in the prompt
+pytest --model qwen2.5-coder:7b       another local model
+pytest --backend gemini               Gemini, needs GEMINI_API_KEY
 pytest --held-out                     held-out questions, only after tuning
 ```
 

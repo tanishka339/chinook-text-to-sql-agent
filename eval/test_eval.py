@@ -3,6 +3,8 @@
     pytest                                 development questions
     pytest --label baseline                the same, with a note saved in the results
     pytest --skill --label with-skill      the same, with the SKILL.md in the prompt
+    pytest --model qwen2.5-coder:7b        another local model
+    pytest --backend gemini                Google's Gemini API (Chinook data only)
     pytest --held-out                      held-out questions, only after tuning
     pytest -k answer_key                   check the saved answers only, no model needed
 
@@ -71,9 +73,12 @@ def run(request):
     use_skill = request.config.getoption("skill")
     held_out = request.config.getoption("held_out")
     system = build_system(("verified", "draft"), use_skill)
-    backend = get_backend()
     try:
-        backend.generate("Reply with OK.", "OK")    # load the model, so it is not timed
+        backend = get_backend(request.config.getoption("backend"), request.config.getoption("model"))
+        if backend.needs_warmup:
+            backend.generate("Reply with OK.", "OK")    # load the model, so it is not timed
+    except RuntimeError as e:
+        pytest.fail(str(e), pytrace=False)
     except requests.RequestException as e:
         pytest.fail(f"Cannot reach the model. Is Ollama running? {e}", pytrace=False)
 
@@ -87,7 +92,7 @@ def run(request):
     summary = {
         "started": started.isoformat(timespec="seconds"),
         "label": request.config.getoption("label"),
-        "model": getattr(backend, "model", type(backend).__name__),
+        "model": backend.model,
         "skill": use_skill,
         "questions": questions,
         "passed": sum(r["outcome"] == "PASS" for r in records),
@@ -126,7 +131,8 @@ def answer(case, backend, system):
         rec["sql"] = extract_sql(backend.generate(system, case["question"]))
     except requests.RequestException as e:
         rec.update(outcome="MODEL ERROR", error=str(e))
-    rec["generate_s"] = round(time.perf_counter() - start, 2)
+    waited = getattr(backend, "waited", 0)      # do not count rate-limit pauses as model time
+    rec["generate_s"] = round(time.perf_counter() - start - waited, 2)
     if rec["outcome"]:
         return rec
 

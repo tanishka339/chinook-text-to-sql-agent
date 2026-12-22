@@ -113,7 +113,7 @@ if __name__ == "__main__":
         print("WARNING: draft entries included. Development only, not reviewed.")
     allowed = ("verified", "draft") if dev else ("verified",)
     system = build_system(allowed, use_skill="--skill" in sys.argv)
-    backend = get_backend("ollama")
+    backend = get_backend("gemini" if "--gemini" in sys.argv else "ollama")
     while True:
         q = input("\nQuestion (blank to quit): ").strip()
         if not q:
