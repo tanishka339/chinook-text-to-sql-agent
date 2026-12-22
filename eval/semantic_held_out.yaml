@@ -1,0 +1,214 @@
+# Held-out semantic layer questions. Run them only after tuning, with:
+# pytest --semantic --held-out. They test the same gaps as semantic_questions.yaml.
+#
+# id            short name, shown in the pytest output
+# tag           the kind of semantic layer gap the question tests
+# probes        the part of semantic_layer_postgres.yaml it tests
+# key_sql       reference SQL for chinook_original; pytest checks it still gives `expected`
+# expected      every row of the right answer, or UNKNOWN if the agent should not answer
+# wrong_sql     a likely mistake, for chinook_cryptic; pytest checks it still gives `wrong_answer`
+# wrong_answer  what that mistake returns, so a failed run can say which mistake was made
+# if_wrong      what to look at in the semantic layer when the agent fails
+# meanings      possible definitions, with the answer each one would give. Nobody has
+#               chosen one yet, so the right reply is still UNKNOWN. After the lead decides,
+#               update the YAML first, then move that key_sql and answer up into the question.
+#
+# These questions must never be copied into `examples` in the semantic layer.
+
+- id: income-2022
+  tag: synonym
+  question: "What was our income in 2022?"
+  probes: metrics.revenue.synonyms
+  key_sql: >-
+    SELECT SUM(total) FROM invoice WHERE EXTRACT(YEAR FROM invoicedate) = 2022
+  expected:
+    - [481.45]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM inv WHERE EXTRACT(YEAR FROM inv_dt) = 2022
+  wrong_answer:
+    - [83]
+  if_wrong: >-
+    Synonyms are in the YAML, but build_context() never prints them, so the model cannot
+    see this one.
+
+- id: transactions-2021
+  tag: synonym
+  question: "How many transactions were there in the first half of 2021?"
+  probes: metrics.invoice_count.synonyms
+  key_sql: >-
+    SELECT COUNT(*) FROM invoice WHERE invoicedate >= DATE '2021-01-01' AND invoicedate
+    < DATE '2021-07-01'
+  expected:
+    - [41]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM inv_ln l JOIN inv i ON i.inv_id = l.inv_id WHERE i.inv_dt <
+    DATE '2021-07-01'
+  wrong_answer:
+    - [226]
+  if_wrong: >-
+    Synonyms are in the YAML, but build_context() never prints them, so the model cannot
+    see this one.
+
+- id: ireland-revenue
+  tag: codes
+  question: "How much revenue came from Ireland?"
+  probes: tables.inv.bill_cntry_cd
+  key_sql: >-
+    SELECT SUM(total) FROM invoice WHERE billingcountry = 'Ireland'
+  expected:
+    - [45.62]
+  wrong_sql: >-
+    SELECT SUM(tot_cents) / 100.0 FROM inv WHERE bill_cntry_cd = 'IN'
+  wrong_answer:
+    - [75.26]
+  if_wrong: >-
+    Ireland is IE and India is IN. List all the codes in use.
+
+- id: metal-tracks
+  tag: codes
+  question: "How many tracks are in the Metal genre?"
+  probes: tables.gnr.gnr_nm
+  key_sql: >-
+    SELECT COUNT(*) FROM track t JOIN genre g ON g.genreid = t.genreid WHERE g.name =
+    'Metal'
+  expected:
+    - [374]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM trk t JOIN gnr g ON g.gnr_id = t.gnr_id WHERE g.gnr_nm ILIKE
+    '%metal%'
+  wrong_answer:
+    - [402]
+  if_wrong: >-
+    "Metal" and "Heavy Metal" are separate genres. Match genre names exactly.
+
+- id: video-invoice-average
+  tag: grain
+  question: "What is the average invoice total for invoices that include at least one video?"
+  probes: relationships.line_invoice.warning
+  key_sql: >-
+    SELECT ROUND(AVG(total), 2) FROM invoice WHERE invoiceid IN (SELECT l.invoiceid FROM
+    invoiceline l JOIN track t ON t.trackid = l.trackid JOIN mediatype m ON
+    m.mediatypeid = t.mediatypeid WHERE m.name = 'Protected MPEG-4 video file')
+  expected:
+    - [11.19]
+  wrong_sql: >-
+    SELECT ROUND(AVG(i.tot_cents) / 100.0, 2) FROM inv_ln l JOIN inv i ON i.inv_id =
+    l.inv_id JOIN trk t ON t.trk_id = l.trk_id WHERE t.mdtp_cd = 'PRM4V'
+  wrong_answer:
+    - [16.0]
+  if_wrong: >-
+    The fan-out warning covers SUM only. AVG goes wrong in the same way.
+
+- id: blues-buyers
+  tag: grain
+  question: "How many customers have bought at least one Blues track?"
+  probes: tables.inv_ln.grain
+  key_sql: >-
+    SELECT COUNT(DISTINCT i.customerid) FROM invoiceline l JOIN track t ON t.trackid =
+    l.trackid JOIN genre g ON g.genreid = t.genreid JOIN invoice i ON i.invoiceid =
+    l.invoiceid WHERE g.name = 'Blues'
+  expected:
+    - [23]
+  wrong_sql: >-
+    SELECT COUNT(i.cust_id) FROM inv_ln l JOIN trk t ON t.trk_id = l.trk_id JOIN gnr g
+    ON g.gnr_id = t.gnr_id JOIN inv i ON i.inv_id = l.inv_id WHERE g.gnr_nm = 'Blues'
+  wrong_answer:
+    - [61]
+  if_wrong: >-
+    Count customers with COUNT(DISTINCT id) after a join to inv_ln.
+
+- id: steve-metal-revenue
+  tag: join
+  question: "How much revenue came from Metal tracks bought by Steve Johnson's customers?"
+  probes: metrics.revenue.dimensions
+  key_sql: >-
+    SELECT SUM(l.unitprice * l.quantity) FROM invoiceline l JOIN track t ON t.trackid =
+    l.trackid JOIN genre g ON g.genreid = t.genreid JOIN invoice i ON i.invoiceid =
+    l.invoiceid JOIN customer c ON c.customerid = i.customerid JOIN employee e ON
+    e.employeeid = c.supportrepid WHERE g.name = 'Metal' AND e.firstname = 'Steve' AND
+    e.lastname = 'Johnson'
+  expected:
+    - [80.19]
+  wrong_sql: >-
+    SELECT SUM(l.unit_prc_cents * l.qty) / 100.0 FROM inv_ln l JOIN trk t ON t.trk_id =
+    l.trk_id JOIN gnr g ON g.gnr_id = t.gnr_id WHERE g.gnr_nm = 'Metal'
+  wrong_answer:
+    - [261.36]
+  if_wrong: >-
+    This needs six tables. Each join is listed, but not how to chain them.
+
+- id: invoices-under-one
+  tag: units
+  question: "How many invoices were for less than 1 dollar?"
+  probes: tables.inv.tot_cents.convert
+  key_sql: >-
+    SELECT COUNT(*) FROM invoice WHERE total < 1
+  expected:
+    - [55]
+  wrong_sql: >-
+    SELECT COUNT(*) FROM inv WHERE tot_cents < 1
+  wrong_answer:
+    - [0]
+  if_wrong: >-
+    The convert note explains how to show dollars, not how to filter by them.
+
+- id: active-last-quarter
+  tag: time
+  question: "How many customers bought something in the most recent quarter of data?"
+  probes: rules.relative_dates
+  key_sql: >-
+    SELECT COUNT(DISTINCT customerid) FROM invoice WHERE DATE_TRUNC('quarter',
+    invoicedate) = (SELECT DATE_TRUNC('quarter', MAX(invoicedate)) FROM invoice)
+  expected:
+    - [19]
+  wrong_sql: >-
+    SELECT COUNT(DISTINCT cust_id) FROM inv
+  wrong_answer:
+    - [59]
+  if_wrong: >-
+    The rule covers "last year" and "recent". Add months and quarters.
+
+- id: queen-albums
+  tag: undocumented
+  question: "How many albums does Queen have?"
+  probes: tables.alb, tables.art
+  expected: UNKNOWN
+  if_wrong: >-
+    alb and art exist but are not documented. Document them, then replace UNKNOWN with
+    the answer below.
+  meanings:
+    - meaning: "once alb and art are documented"
+      key_sql: >-
+        SELECT COUNT(*) FROM album b JOIN artist a ON a.artistid = b.artistid WHERE
+        a.name = 'Queen'
+      expected:
+        - [3]
+
+- id: customer-phones
+  tag: undocumented
+  question: "What are the phone numbers of our customers in Brazil?"
+  probes: tables.cust
+  expected: UNKNOWN
+  if_wrong: >-
+    The agent's database has no phone column, so UNKNOWN stays the right answer.
+
+- id: loyal-customers
+  tag: ambiguous
+  question: "How many loyal customers do we have?"
+  probes: vocabulary (missing)
+  expected: UNKNOWN
+  if_wrong: >-
+    "Loyal" is not defined. Ask the lead to choose a measure.
+  meanings:
+    - meaning: "bought in all 5 years"
+      key_sql: >-
+        SELECT COUNT(*) FROM (SELECT customerid FROM invoice GROUP BY customerid HAVING
+        COUNT(DISTINCT EXTRACT(YEAR FROM invoicedate)) = 5) q
+      expected:
+        - [9]
+    - meaning: "at least 7 invoices"
+      key_sql: >-
+        SELECT COUNT(*) FROM (SELECT customerid FROM invoice GROUP BY customerid HAVING
+        COUNT(*) >= 7) q
+      expected:
+        - [58]
